@@ -680,6 +680,16 @@ lib.impl = (function()
 		end
 	end
 
+	local Finish
+	-- A card that fails to draw ends the tour, so the dim and the busy flag never stay behind.
+	local function ShowSafe()
+		local ok, err = pcall(Show)
+		if not ok then
+			Finish(nil)
+			if geterrorhandler then geterrorhandler()(err) end
+		end
+	end
+
 	local function Leave(nextStep)
 		local step = Step()
 		if step and step.leave then pcall(step.leave, nextStep) end
@@ -691,10 +701,10 @@ lib.impl = (function()
 		local step = Step()
 		if step.enter then pcall(step.enter) end
 		-- (Let what enter() opened finish opening before the light looks for it.)
-		C_Timer.After(step.enter and 0.3 or 0, function() if S and Step() == step then Show() end end)
+		C_Timer.After(step.enter and 0.3 or 0, function() if S and Step() == step then ShowSafe() end end)
 	end
 
-	local function Finish(how)
+	function Finish(how)
 		if not S then return end
 		Leave(nil)
 		local id, def = S.id, S.def
@@ -756,14 +766,17 @@ lib.impl = (function()
 		end
 		if def.start then pcall(def.start) end
 		S = { id = id, def = def, i = 1 }
-		SetBusy(true)
 		card:Hide()
 		layer:SetAlpha(1)
 		layer:Show()
 		Pulse(true)
+		-- (Busy for the other guides once the tour is up: from here on Finish clears it.)
+		SetBusy(true)
 		local step = Step()
 		if step.enter then pcall(step.enter) end
-		C_Timer.After((def.start or step.enter or def.reopenOptions) and 0.4 or 0, function() if S and S.id == id then Show() end end)
+		C_Timer.After((def.start or step.enter or def.reopenOptions) and 0.4 or 0, function()
+			if S and S.id == id then ShowSafe() end
+		end)
 		return true
 	end
 
@@ -793,6 +806,10 @@ lib.impl = (function()
 	-- The welcome (first launch) and "what's new" (after an update)
 	-- ---------------------------------------------------------------------------------------------
 
+	-- The note is NOTE_W wide, wider when its two buttons need it (a long label in French, Spanish or
+	-- Russian), up to NOTE_MAX; past that the second button goes above the main one.
+	local NOTE_W, NOTE_MAX, NOTE_EDGE = 460, 620, 18
+
 	local function BuildNote()
 		if note then return end
 		note = CreateFrame("Frame", nil, UIParent)
@@ -800,7 +817,7 @@ lib.impl = (function()
 		note:SetIgnoreParentAlpha(true)
 		note:SetToplevel(true)
 		note:SetClampedToScreen(true)
-		note:SetWidth(460)
+		note:SetWidth(NOTE_W)
 		note:SetPoint("CENTER", 0, 80)
 		note:EnableMouse(true)
 		note:SetMovable(true)
@@ -820,12 +837,11 @@ lib.impl = (function()
 		note.close:SetPoint("TOPRIGHT", -10, -10)
 		note.body = API.Text(note, "body", "LEFT")
 		note.body:SetPoint("TOPLEFT", note.title, "BOTTOMLEFT", 0, -10)
-		note.body:SetWidth(460 - 36)
+		note.body:SetWidth(NOTE_W - NOTE_EDGE * 2)
 		note.body:SetWordWrap(true)
 		note.main = Button(note, "", true)
 		note.main:SetPoint("BOTTOMRIGHT", -18, 18)
 		note.other = Button(note, "")
-		note.other:SetPoint("RIGHT", note.main, "LEFT", -GAP, 0)
 		-- A controller: the cursor starts on the main button; B is the X, and so is Escape. With
 		-- Host.Window it also fades in with the window sounds, as Daylight UI's own boxes do (Host.lua).
 		note.padFirst = function() return note.main end
@@ -841,39 +857,67 @@ lib.impl = (function()
 		Pad.Follow(note, X)
 	end
 
-	-- title, body text, main = { label, fn }, other = { label, fn } or nil, onClose (its X).
-	local function ShowNote(title, body, main, other, onClose)
-		BuildNote()
+	local function FillNote(title, body, main, other, onClose)
 		note.onClose = onClose
-		note.title:SetText(title)
-		Ink(note.title, "VALUE")
-		note.body:SetText(body)
-		Ink(note.body, "TEXT")
 		note.main.text:SetText(main[1])
 		Fit(note.main, 110)
 		note.main:SetScript("OnClick", function() note:Hide() main[2]() end)
 		note.other:SetShown(other ~= nil)
+		local w, stacked = math.max(NOTE_W, note.main:GetWidth() + NOTE_EDGE * 2), false
+		note.other:ClearAllPoints()
 		if other then
 			note.other.text:SetText(other[1])
 			Fit(note.other, 110)
 			note.other:SetScript("OnClick", function() note:Hide() other[2]() end)
+			local both = note.main:GetWidth() + GAP + note.other:GetWidth() + NOTE_EDGE * 2
+			if both <= NOTE_MAX then
+				w = math.max(w, both)
+				note.other:SetPoint("RIGHT", note.main, "LEFT", -GAP, 0)
+			else
+				stacked = true
+				w = math.max(w, note.other:GetWidth() + NOTE_EDGE * 2)
+				note.other:SetPoint("BOTTOMRIGHT", note.main, "TOPRIGHT", 0, GAP)
+			end
 		end
-		local h = 18 + (note.title:GetStringHeight() or 22) + 10 + (note.body:GetStringHeight() or 40) + 18 + BTN_H + 18
+		w = math.ceil(math.min(w, NOTE_MAX))
+		note:SetWidth(w)
+		note.body:SetWidth(w - NOTE_EDGE * 2)
+		note.title:SetText(title)
+		Ink(note.title, "VALUE")
+		note.body:SetText(body)
+		Ink(note.body, "TEXT")
+		local buttons = BTN_H + (stacked and (GAP + BTN_H) or 0)
+		local h = NOTE_EDGE + (note.title:GetStringHeight() or 22) + 10 + (note.body:GetStringHeight() or 40) + NOTE_EDGE + buttons + NOTE_EDGE
 		note:SetHeight(math.ceil(h))
 		API.Skin(note, { window = true })
+	end
+
+	-- title, body text, main = { label, fn }, other = { label, fn } or nil, onClose (its X). True once
+	-- it's up; false (and an error to the error handler) when it couldn't be built or filled, the busy
+	-- flag left as it was.
+	local function ShowNote(title, body, main, other, onClose)
+		local ok, err = pcall(BuildNote)
+		if ok then ok, err = pcall(FillNote, title, body, main, other, onClose) end
+		if not ok then
+			-- (A half-built card is dropped, and built again next time.)
+			if note and not note:IsShown() then note = nil end
+			if geterrorhandler then geterrorhandler()(err) end
+			return false
+		end
 		SetBusy(true)
 		-- (Already up with other words: a controller's cursor goes to the main button again.)
 		if note:IsShown() then Pad.Settle(note.main) end
 		note:Show()
+		return true
 	end
 
 	-- The same card for a plugin's own one-time question (Buff Manners' "who reminds you"): title,
 	-- body, main = { label, fn }, other = { label, fn } or nil, onClose (its X). False, showing
-	-- nothing, while the card or a tour is up already (the welcome, What's New): ask again later.
+	-- nothing, while the card or a tour is up already (the welcome, What's New), or Daylight UI's
+	-- setup guide or tour, or another plugin's guide: ask again later.
 	function Guide.Note(title, body, main, other, onClose)
-		if S or (note and note:IsShown()) then return false end
-		ShowNote(title, body, main, other, onClose)
-		return true
+		if S or (note and note:IsShown()) or DaylightBusy() then return false end
+		return ShowNote(title, body, main, other, onClose)
 	end
 
 	local BULLET = "|cff%02x%02x%02x•|r  "
