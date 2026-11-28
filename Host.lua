@@ -33,7 +33,8 @@
 -- I.RepaintSoon); MINOR 12, its dropdown takes no click outside itself (a press elsewhere closes
 -- it and still reaches what was pressed); MINOR 13, OpenOptions opens the plugin's place under the
 -- "Glowey's" entry first (Hub.lua); MINOR 14, Grip: a window's own thin thumb can be dragged and
--- its track clicked, in either look (I.Grip). With Daylight UI they use its public API first,
+-- its track clicked, in either look (I.Grip), and PlaceTip: a hover tooltip beside the window
+-- it belongs to, never over it (Tip / TipLines use it). With Daylight UI they use its public API first,
 -- and a few of its inside parts (Motion, Sound, Pad, Win.Feel / Win.Room) only after a type check,
 -- a version check (I.DuiAtLeast) and a pcall, with a fallback of the game's own.
 -- What only Daylight UI has (its own frames, tooltips, bags, profession window, test mode, fade,
@@ -3595,10 +3596,14 @@ lib.impl = (function()
 	end
 
 	-- fn(t): t.Line(text, role, wrap), t.Double(left, right, leftRole, rightRole), t.Blank().
-	function H.TipLines(_, owner, fn, anchor)
+	-- Placed by H.PlaceTip (beside the owner's window, never over it); an anchor of the left or the
+	-- right ("ANCHOR_LEFT", "ANCHOR_TOPRIGHT", ...) only names the side tried first, the others
+	-- leave the usual order. "ANCHOR_CURSOR" stays the game's.
+	function H.TipLines(host, owner, fn, anchor)
 		local tip = GameTooltip
 		if not tip or type(owner) ~= "table" or type(fn) ~= "function" then return end
-		tip:SetOwner(owner, anchor or "ANCHOR_RIGHT")
+		local cursor = anchor == "ANCHOR_CURSOR"
+		tip:SetOwner(owner, cursor and anchor or "ANCHOR_NONE")
 		local okC, colors = pcall(I.ColorsNow)
 		colors = okC and colors or nil
 		local t = {}
@@ -3614,6 +3619,193 @@ lib.impl = (function()
 		function t.Blank() tip:AddLine(" ") end
 		Safe(fn, t)
 		tip:Show()
+		if not cursor then H.PlaceTip(host, tip, owner, { prefer = I.PREFER[anchor] }) end
+	end
+
+	-- ---------------------------------------------------------------------------------------------
+	-- Where a hover tooltip goes: beside the window the hovered thing is in, never over it
+	-- (H.PlaceTip). Daylight UI's own placing (DaylightUI_Tooltip/Tooltip.lua Tip.Place) only
+	-- mirrors an *RIGHT anchor to *LEFT and leaves an ANCHOR_NONE tooltip placed by its owner
+	-- alone, so with or without it this is where it stays.
+	-- ---------------------------------------------------------------------------------------------
+
+	I.PREFER = { ANCHOR_RIGHT = "right", ANCHOR_TOPRIGHT = "right", ANCHOR_BOTTOMRIGHT = "right",
+		ANCHOR_LEFT = "left", ANCHOR_TOPLEFT = "left", ANCHOR_BOTTOMLEFT = "left" }
+	I.TIP_SIDES = { "right", "left", "below", "above" }
+	I.IS_SIDE = { right = true, left = true, below = true, above = true }
+	I.TIP_GAP = 2
+
+	-- A number that can be used (not nil, not a secret value).
+	local function Num(v)
+		if type(v) ~= "number" then return nil end
+		local secret = rawget(_G, "issecretvalue")
+		if secret and secret(v) then return nil end
+		return v
+	end
+
+	-- Its edges in UIParent's units: left, right, top, bottom (nil when any is unknown).
+	function I.Edges(f, ui)
+		if type(f) ~= "table" or type(f.GetLeft) ~= "function" then return nil end
+		local ok, l, r, t, b, s = pcall(function()
+			return f:GetLeft(), f:GetRight(), f:GetTop(), f:GetBottom(), f:GetEffectiveScale()
+		end)
+		l, r, t, b, s = Num(l), Num(r), Num(t), Num(b), Num(s)
+		if not (ok and l and r and t and b and s and s > 0) then return nil end
+		local k = s / ui
+		return l * k, r * k, t * k, b * k
+	end
+
+	-- The window `f` is in, as one box in UIParent's units { left, right, top, bottom }: `f` and every
+	-- parent up to UIParent together, so a pane docked beside its host window (a child of it, outside
+	-- its edges) counts as part of it. Left out: a scroll child (taller than what shows of it), a
+	-- frame as big as the screen (a click catcher) and one with no size.
+	function I.WindowBox(f, ui, SW, SH)
+		local box
+		local cur = f
+		for _ = 1, 40 do
+			if type(cur) ~= "table" or cur == UIParent or type(cur.GetParent) ~= "function" then break end
+			local okP, p = pcall(cur.GetParent, cur)
+			p = okP and type(p) == "table" and p or nil
+			local scrolled = false
+			if p and type(p.GetObjectType) == "function" then
+				local okT, kind = pcall(p.GetObjectType, p)
+				scrolled = okT and kind == "ScrollFrame"
+			end
+			local l, r, t, b = I.Edges(cur, ui)
+			if l and not scrolled and r - l > 1 and t - b > 1 and not (r - l >= SW * 0.9 and t - b >= SH * 0.9) then
+				if box then
+					box[1], box[2] = math.min(box[1], l), math.max(box[2], r)
+					box[3], box[4] = math.max(box[3], t), math.min(box[4], b)
+				else
+					box = { l, r, t, b }
+				end
+			end
+			cur = p
+		end
+		return box
+	end
+
+	-- The side for a tooltip `tw` x `th` (UIParent units) beside the window's box on a `SW` x `SH`
+	-- screen, `extra` more width kept free beyond it for a comparison: the first of `order` that
+	-- fits, else the one with the most room. Returns the side and whether it fits.
+	function I.TipSide(win, tw, th, extra, SW, SH, order)
+		local wl, wr, wt, wb = win[1], win[2], win[3], win[4]
+		local g = I.TIP_GAP
+		local room = {
+			right = SW - (wr + g + tw + extra),
+			left = wl - g - tw - extra,
+			below = math.min(wb - g - th, SW - tw - extra),
+			above = math.min(SH - (wt + g + th), SW - tw - extra),
+		}
+		local best, most
+		for _, side in ipairs(order) do
+			if room[side] >= 0 then return side, true end
+			if not most or room[side] > most then best, most = side, room[side] end
+		end
+		return best, false
+	end
+
+	local placing = false
+	function I.PlaceTipNow(tip, owner, opts)
+		local ui = Num(UIParent:GetEffectiveScale()) or 1
+		local SW, SH = Num(UIParent:GetWidth()), Num(UIParent:GetHeight())
+		local row = opts.row or owner
+		local win
+		if SW and SH then
+			if opts.frame then
+				local l, r, t, b = I.Edges(opts.frame, ui)
+				win = l and { l, r, t, b } or nil
+			else
+				win = I.WindowBox(row, ui, SW, SH)
+			end
+		end
+		local rl, _, rt = I.Edges(row, ui)
+		local okS, ts, tw, th = pcall(function() return tip:GetEffectiveScale(), tip:GetWidth(), tip:GetHeight() end)
+		ts, tw, th = Num(ts), Num(tw), Num(th)
+		pcall(tip.SetClampedToScreen, tip, true)
+		tip:ClearAllPoints()
+		if not (okS and win and rl and ts and ts > 0 and tw and th) then
+			-- (Nothing to measure: beside the owner, kept on the screen.)
+			tip:SetPoint("TOPLEFT", owner, "TOPRIGHT", 0, 0)
+			tip.gloweySide = "right"
+			return false
+		end
+		local k = ts / ui                                  -- tip units -> UIParent units
+		tw, th = tw * k, th * k
+		local extra = (tonumber(opts.extra) or 0) * k
+		local order = {}
+		if I.IS_SIDE[opts.prefer] then order[1] = opts.prefer end
+		for _, s in ipairs(I.TIP_SIDES) do if s ~= opts.prefer then order[#order + 1] = s end end
+		local side = I.TipSide(win, tw, th, extra, SW, SH, order)
+		local g = I.TIP_GAP
+		local function clamp(v, lo, hi) if v > hi then v = hi end if v < lo then v = lo end return v end
+		-- Its top-left corner (UIParent units): left or right of the window with its top level with the
+		-- hovered row, moved up or down to stay on the screen; below or above it with its left edge
+		-- the hovered thing's, moved in to stay on the screen.
+		local x, top
+		if side == "right" or side == "left" then
+			x = side == "right" and win[2] + g or win[1] - g - tw
+			top = clamp(rt, math.min(th, SH), SH)
+		else
+			x = clamp(rl, 0, math.max(0, SW - tw))
+			top = side == "below" and win[4] - g or win[3] + g + th
+		end
+		-- (Held by the hovered row, in the tooltip's own units: it moves with the window.)
+		tip:SetPoint("TOPLEFT", row, "TOPLEFT", (x - rl) / k, (top - rt) / k)
+		tip.gloweySide = side
+		return side
+	end
+
+	-- Places `tip` (shown, owned by `owner` with ANCHOR_NONE) beside the window `owner` is in,
+	-- clear of it: right of the window, else left, below, above (opts.prefer first); the first that
+	-- fits, else the one with the most room, and clamped to the screen as the last resort. Its top is
+	-- level with the hovered row (left or right) or its left edge with it (below or above). Measured
+	-- in screen units, so any UI scale and any window scale. opts:
+	--   frame   the window to keep clear (default: the owner and its parents up to UIParent, as one box)
+	--   row     the frame to line up with (default: the owner)
+	--   extra   width to keep free beyond the tooltip for a comparison beside it (the tooltip's units)
+	--   prefer  "right" / "left" / "below" / "above": tried first
+	-- Sets tip.gloweySide (the side taken). Placed again when the tooltip changes size while it
+	-- still belongs to the same owner (one OnSizeChanged hook; nothing runs on a timer).
+	function H.PlaceTip(_, tip, owner, opts)
+		tip = tip or GameTooltip
+		if type(tip) ~= "table" or type(owner) ~= "table" or type(tip.SetPoint) ~= "function" then return false end
+		opts = type(opts) == "table" and opts or {}
+		tip.gloweyPlaced = { owner = owner, opts = opts }
+		I.HookPlaced(tip)
+		placing = true
+		local ok, side = pcall(I.PlaceTipNow, tip, owner, opts)
+		placing = false
+		if not ok then
+			if geterrorhandler then geterrorhandler()(side) end
+			return false
+		end
+		return side
+	end
+
+	S.placeHooked = S.placeHooked or setmetatable({}, { __mode = "k" })
+	function I.HookPlaced(tip)
+		if S.placeHooked[tip] or type(tip.HookScript) ~= "function" then return end
+		S.placeHooked[tip] = true
+		tip:HookScript("OnSizeChanged", function(self) lib.impl.ReplaceTip(self) end)
+		tip:HookScript("OnHide", function(self) self.gloweyPlaced = nil end)
+	end
+
+	-- (Grown or shrunk while shown: placed again, only while it is still the same owner's tooltip
+	-- and owned with ANCHOR_NONE.)
+	function I.ReplaceTip(tip)
+		local p = tip.gloweyPlaced
+		if placing or not p then return end
+		local okO, owner = pcall(tip.GetOwner, tip)
+		local okA, anchor = pcall(function() return tip.GetAnchorType and tip:GetAnchorType() end)
+		if not okO or owner ~= p.owner or (okA and anchor ~= nil and anchor ~= "ANCHOR_NONE") then
+			tip.gloweyPlaced = nil
+			return
+		end
+		if not tip:IsShown() then return end
+		placing = true
+		pcall(I.PlaceTipNow, tip, p.owner, p.opts)
+		placing = false
 	end
 
 	-- ---------------------------------------------------------------------------------------------
