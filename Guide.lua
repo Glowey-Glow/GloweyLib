@@ -41,6 +41,9 @@
 -- each its own: ADDON_LOADED only to the plugin it names (then never again), a fight to each.
 -- Older plugin releases carry their own unshared copy (no MINOR): it keeps its own frame and shares
 -- only _G.DaylightGuides with this one, as before.
+-- Unlike the other modules, a plugin's ns.Guide and ns.Pad are closures built once, by the impl
+-- current as its copy loads, and keep that impl's code: a newer copy loading later serves only the
+-- shared frame and the plugins after it (README.md, The MINOR rule).
 -- luacheck: read globals CreateFrame UIParent C_Timer InCombatLockdown GetScreenWidth GetScreenHeight
 -- luacheck: read globals geterrorhandler
 

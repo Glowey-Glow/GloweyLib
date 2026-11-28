@@ -15,3 +15,9 @@ plugins pin in their .pkgmeta.
 - TipFallback.lua MINOR 1: one tooltip post-call runs every plugin's lines.
 - Guide.lua MINOR 1: each plugin keeps its own ns.Guide and ns.Pad; the code is installed once and
   one frame hands ADDON_LOADED, PLAYER_LOGIN and PLAYER_REGEN_DISABLED to every plugin's guide.
+- Guide.Note also waits while Daylight UI's setup guide or tour is up; the note widens to fit its
+  buttons (stacking them when they'd pass 620 px); the busy flag is set only once a note or tour is
+  up.
+- Hub: only plugins that joined count; a lone plugin keeps its own section.
+- ErrorTag: errors in the library's own files also get "[GloweyLib <module>]".
+- TipFallback: an error part way through a tooltip resets the running code's state.

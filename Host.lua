@@ -1,5 +1,5 @@
--- Host.lua: shared by Glowey's plugins. The same file is in each (GloweyGear, DaylightRecipes,
--- DaylightFishing, DaylightEssentials): keep the copies the same, and raise MINOR with any change.
+-- Host.lua: part of GloweyLib, embedded in Glowey's plugins (Libs\GloweyLib): edit it there, never in
+-- a plugin. Older plugin releases carry their own copies: raise MINOR with any change.
 --
 -- With Daylight UI loaded, a plugin runs on it as before: ns.DUI and ns.API are Daylight UI's own
 -- (DaylightUI, DaylightUI.API), and this file only keeps a copy of the plugin's settings in its own

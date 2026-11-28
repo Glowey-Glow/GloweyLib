@@ -1,8 +1,9 @@
 # GloweyLib
 
-The shared code of Glowey's plugins (Glowey's Essentials, Fishing, Gear, and later Recipes and
-Addon Skins), in one repository. Players never install it: the BigWigs packager copies it into each
-plugin's zip at `Libs/GloweyLib`. All Rights Reserved (see `LICENSE`).
+The shared code of Glowey's plugins, in one repository. All five embed it: Glowey's Essentials,
+Fishing, Gear and Recipes, and Addon Skins (each only the modules it uses). Players never install it:
+the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All Rights Reserved (see
+`LICENSE`).
 
 | Module | MINOR | What it is | Shared global |
 |---|---|---|---|
@@ -58,6 +59,14 @@ through `lib.impl` at the time of the call, so the newest copy serves every plug
   them.
 - Each module: `local ADDON, ns = ...`, the MINOR check, the code in `lib.impl`, then the per-plugin
   binding. No work at load beyond registering; no forever OnUpdate, tickers or polling.
+- **Guide.lua is the one exception to "every call goes through `lib.impl`".** Its `ns.Guide` and
+  `ns.Pad` are per-plugin closures (the plugin's spec, tours, card and note), built by
+  `lib.impl.New(ADDON, ns)` as the plugin's copy loads: by whichever impl is current at that moment.
+  A newer copy loading later installs its code for the plugins after it, but the plugins already
+  loaded keep the closures the older impl built. Only the shared event frame (`I.Event`, through
+  `lib.impl` at each event) is newest-wins. So a Guide change reaches a plugin only once that plugin
+  ships the newer copy (or a newer copy loads before it); the MINOR rule still holds, and a fix that
+  must reach every plugin at once has to live in the shared frame's path.
 
 ## Checks
 
