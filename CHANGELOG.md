@@ -5,6 +5,7 @@ plugins pin in their .pkgmeta.
 
 ## v1.0.0 (unreleased)
 
+- Host.lua (MINOR 14, still unreleased) and Guide.lua (MINOR 1, still unreleased): the game's controller code (Blizzard_GamepadSmartNavigation's SecureHelper: FrameShown / FrameHidden, RefreshButtonGroups, SetTargetButtonForFrame..., every SmartNavigation_* mark) refuses addon code in a fight and prints "Interface action failed because of an AddOn" itself. New `ns.Host.Fighting()`, `ns.Host.AfterFight(fn, key, part)` and `ns.Host.PadSafe(fn, key, ...)`: the combat restriction (else the lockdown) is a fight, and what is asked in one runs once after it (PLAYER_REGEN_ENABLED or ADDON_RESTRICTION_STATE_CHANGED, the latest ask per key, events heard only while something waits). Host.Grip's controller mark and every ns.Pad call that reaches Daylight UI's kit or the game (Settle, Rescan, KeepOff, Remember, Front, Stick, Skip, Edge) go through it; Leaving / Returning are skipped in a fight (Daylight UI re-lists every window once it ends). tests/modcheck.py: Host_after_fight, Host_grip_mark_waits_out_a_fight, Guide_pad_waits_out_a_fight (with and without Host).
 - Host.lua (MINOR 14, still unreleased): OptionsShown and the tooltip re-placing ask issecretvalue of IsShown / GetAlpha before testing them; a secret one counts as not shown, no error.
 - First version: the files the plugins each carried, now in one place.
 - Host.lua MINOR 14, plus `ns.Host.PlaceTip(tip, owner, opts)`: a hover tooltip goes beside the

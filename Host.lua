@@ -34,7 +34,8 @@
 -- it and still reaches what was pressed); MINOR 13, OpenOptions opens the plugin's place under the
 -- "Glowey's" entry first (Hub.lua); MINOR 14, Grip: a window's own thin thumb can be dragged and
 -- its track clicked, in either look (I.Grip), and PlaceTip: a hover tooltip beside the window
--- it belongs to, never over it (Tip / TipLines use it). With Daylight UI they use its public API first,
+-- it belongs to, never over it (Tip / TipLines use it), and Fighting / AfterFight / PadSafe: the
+-- game's controller calls put off until a fight ends (I.AfterFight). With Daylight UI they use its public API first,
 -- and a few of its inside parts (Motion, Sound, Pad, Win.Feel / Win.Room) only after a type check,
 -- a version check (I.DuiAtLeast) and a pcall, with a fallback of the game's own.
 -- What only Daylight UI has (its own frames, tooltips, bags, profession window, test mode, fade,
@@ -115,6 +116,86 @@ lib.impl = (function()
 		local ok, err = pcall(fn, ...)
 		if not ok and geterrorhandler then geterrorhandler()(err) end
 		return ok, err
+	end
+
+	-- ---------------------------------------------------------------------------------------------
+	-- Fights: the game's controller code refuses addon code while the combat restriction is on, and
+	-- says "Interface action failed because of an AddOn" itself, with no error and no
+	-- ADDON_ACTION_BLOCKED (Blizzard_GamepadSmartNavigation/SecureHelper.lua: WrapFunction and the
+	-- keys SetSecureValue sets, checked by IsSecureOrOutOfCombatRestriction). That covers
+	-- FrameControlsManager's FrameShown / FrameHidden / HandlePopupShown / HandlePopupHide
+	-- (Blizzard_GamepadSharedUtility/FrameControlsManager.lua:464, :561, :583, :589), SmartNavigation's
+	-- RefreshButtonGroups, SetTargetButtonForFrame, SelectTopLeftButton, SetScrollFrameForFrame,
+	-- ShowCursor, HideCursor... (SmartNavigation.lua) and every SmartNavigation_* mark on a frame
+	-- (Utility.lua: MarkFrameIgnored, AddJumpNavigationOverride...). So those are called only out of
+	-- a fight, and one asked for in a fight waits for its end (PLAYER_REGEN_ENABLED, or the
+	-- restriction's own ADDON_RESTRICTION_STATE_CHANGED when it lifts later). No polling: the frame
+	-- hears those two events only while something waits.
+	--   I.Fighting()                 the combat restriction is on (C_RestrictedActions), or the lockdown
+	--   I.AfterFight(fn, key, part)  fn() now when out of a fight (true), else once after it (false);
+	--                                an ask with the same key and part replaces the one waiting
+	-- ---------------------------------------------------------------------------------------------
+	S.afterFight = S.afterFight or {}     -- [key][part] = fn
+	S.afterOrder = S.afterOrder or {}     -- { key, part } in the order first asked
+
+	function I.Fighting()
+		local R, E = rawget(_G, "C_RestrictedActions"), rawget(_G, "Enum")
+		local kinds = type(E) == "table" and E.AddOnRestrictionType or nil
+		local active = type(R) == "table" and R.IsAddOnRestrictionActive or nil
+		if type(active) == "function" and type(kinds) == "table" and kinds.Combat ~= nil then
+			local ok, on = pcall(function() return active(kinds.Combat) == true end)
+			if ok and on then return true end
+		end
+		local lock = rawget(_G, "InCombatLockdown")
+		if type(lock) ~= "function" then return false end
+		local ok, on = pcall(lock)
+		return ok and on == true
+	end
+
+	function I.AfterFight(fn, key, part)
+		if type(fn) ~= "function" then return false end
+		if not I.Fighting() then
+			Safe(fn)
+			return true
+		end
+		if key == nil then key = fn end
+		if part == nil then part = true end
+		local list = S.afterFight[key]
+		if not list then
+			list = {}
+			S.afterFight[key] = list
+		end
+		if list[part] == nil then S.afterOrder[#S.afterOrder + 1] = { key, part } end
+		list[part] = fn
+		local f = S.fightFrame
+		if not f then
+			f = CreateFrame("Frame")
+			f:SetScript("OnEvent", function() lib.impl.FightOver() end)
+			S.fightFrame = f
+		end
+		f:RegisterEvent("PLAYER_REGEN_ENABLED")
+		pcall(f.RegisterEvent, f, "ADDON_RESTRICTION_STATE_CHANGED")
+		return false
+	end
+
+	-- (The lockdown can end before the restriction does: then the restriction's own event runs them.)
+	function I.FightOver()
+		if I.Fighting() then return end
+		local f = S.fightFrame
+		if f then
+			f:UnregisterEvent("PLAYER_REGEN_ENABLED")
+			pcall(f.UnregisterEvent, f, "ADDON_RESTRICTION_STATE_CHANGED")
+		end
+		local order, waiting = S.afterOrder, S.afterFight
+		S.afterOrder, S.afterFight = {}, {}
+		for _, at in ipairs(order) do
+			local list = waiting[at[1]]
+			local fn = list and list[at[2]]
+			if fn then
+				list[at[2]] = nil
+				Safe(fn)
+			end
+		end
 	end
 
 	-- ---------------------------------------------------------------------------------------------
@@ -1567,9 +1648,10 @@ lib.impl = (function()
 			g:SetScript("OnHide", GripStop)
 			g:SetScript("OnEnter", function(self) if self.__baseW then self.__thumb:SetWidth(self.__baseW + 2) end end)
 			g:SetScript("OnLeave", function(self) if not self.__grab and self.__baseW then self.__thumb:SetWidth(self.__baseW) end end)
-			-- (Not a stop for a controller's cursor: its stick and D-pad scroll the list already.)
+			-- (Not a stop for a controller's cursor: its stick and D-pad scroll the list already. The
+			-- game's mark, out of a fight only: a window first opened in one is marked once it ends.)
 			local mark = rawget(_G, "SmartNavigation_MarkFrameIgnored")
-			if type(mark) == "function" then pcall(mark, g) end
+			if type(mark) == "function" then I.AfterFight(function() pcall(mark, g) end, "grip", g) end
 			thumb.__grip = g
 		end
 		g.__ctl = ctl or g.__ctl or ScrollCtl(along)
@@ -3275,6 +3357,19 @@ lib.impl = (function()
 	-- ---------------------------------------------------------------------------------------------
 
 	local H = I.host
+	-- Fights (I.Fighting, I.AfterFight): what the game's controller code is asked waits for a fight's
+	-- end. A key that is a string is the plugin's own (two plugins' "settle" don't replace each
+	-- other). PadSafe(fn, key, ...) is AfterFight with fn's arguments, its key fn itself when nil.
+	function H.Fighting() return I.Fighting() end
+	function H.AfterFight(host, fn, key, part)
+		if type(key) == "string" then key = host.addon .. ":" .. key end
+		return I.AfterFight(fn, key, part)
+	end
+	function H.PadSafe(host, fn, key, ...)
+		if type(fn) ~= "function" then return false end
+		local n, args = select("#", ...), { ... }
+		return H.AfterFight(host, function() return fn(unpack(args, 1, n)) end, key == nil and fn or key)
+	end
 	-- Daylight UI's options window is open (one fading out counts as closed).
 	function H.OptionsShown(host)
 		local f = host.standalone and S.win or _G.DaylightUIOptions
@@ -4069,7 +4164,9 @@ lib.impl = (function()
 		-- (Hidden along with its parent, it still says it's shown: the controller is told all the
 		-- same, nothing else changes.)
 		if frame:IsShown() then
-			if frame.__gloweyFollowed then
+			-- (Not in a fight: Daylight UI took every window off the game's list as it began, and
+			-- tells it again about each one still shown once it ends.)
+			if frame.__gloweyFollowed and not I.Fighting() then
 				local leaving = KitFn(I.Kit("Pad"), "Leaving")
 				if leaving then pcall(leaving, frame) end
 			end

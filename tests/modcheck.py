@@ -656,6 +656,152 @@ issecretvalue = nil
     return s
 
 
+# The game's controller calls refuse addon code in a fight and say "Interface action failed because
+# of an AddOn" (Blizzard_GamepadSmartNavigation/SecureHelper.lua): they wait for its end.
+FIGHT_SETUP = r"""
+FIGHT, RESTRICT = false, false
+InCombatLockdown = function() return FIGHT end
+C_RestrictedActions = { IsAddOnRestrictionActive = function(kind)
+	return RESTRICT and kind == Enum.AddOnRestrictionType.Combat end }
+MARKED = {}
+SmartNavigation_MarkFrameIgnored = function(f) MARKED[#MARKED + 1] = f end
+"""
+
+
+@case
+def Host_after_fight():
+    s = State()
+    s.run(FIGHT_SETUP)
+    s.load("Host.lua")
+    s.run(r"""
+local ns = NS_TestAddon
+local base = Registered("PLAYER_REGEN_ENABLED")
+local ran = 0
+eq(ns.Host.Fighting(), false, "no fight")
+eq(ns.Host.AfterFight(function() ran = ran + 1 end, "a"), true, "out of a fight: now")
+eq(ran, 1, "run at once")
+eq(Registered("PLAYER_REGEN_ENABLED"), base, "and nothing listens")
+FIGHT = true
+eq(ns.Host.Fighting(), true, "the lockdown is a fight")
+eq(ns.Host.AfterFight(function() ran = ran + 10 end, "a"), false, "in a fight: waits")
+ns.Host.AfterFight(function() ran = ran + 100 end, "a")
+ns.Host.PadSafe(function(x, y) ran = ran + x + y end, "b", 1000, 2000)
+eq(ran, 1, "nothing runs in the fight")
+eq(Registered("PLAYER_REGEN_ENABLED"), base + 1, "the fight's end is heard while something waits")
+-- the lockdown ends before the restriction: still waiting
+FIGHT, RESTRICT = false, true
+eq(ns.Host.Fighting(), true, "the combat restriction is a fight too")
+Fire("PLAYER_REGEN_ENABLED")
+eq(ran, 1, "the restriction still on: still waiting")
+RESTRICT = false
+Fire("ADDON_RESTRICTION_STATE_CHANGED", 0, 0)
+eq(ran, 3101, "once after the fight: the latest ask for a key, and PadSafe's arguments")
+eq(Registered("PLAYER_REGEN_ENABLED"), base, "nothing listens afterwards")
+Fire("PLAYER_REGEN_ENABLED")
+eq(ran, 3101, "and nothing runs twice")
+""")
+    return s
+
+
+@case
+def Host_grip_mark_waits_out_a_fight():
+    # The thin thumb's grip is marked "not a stop" for the controller's cursor through the game's
+    # own setter: refused in a fight (the /gear message, 2026-11-28), so it waits for the end.
+    s = State()
+    s.run(FIGHT_SETUP)
+    s.load("Host.lua")
+    s.run(r"""
+local ns = NS_TestAddon
+local ctl = { range = function() return 100 end, at = function() return 0 end, set = function() end }
+local along = CreateFrame("ScrollFrame", nil, UIParent)
+local thumb = along:CreateTexture()
+FIGHT = true
+ns.Host.Grip(thumb, along, ctl, -3)
+ok(thumb.__grip ~= nil, "the grip is made in a fight")
+eq(#MARKED, 0, "but not marked in it")
+FIGHT = false
+Fire("PLAYER_REGEN_ENABLED")
+eq(#MARKED, 1, "marked once the fight is over")
+eq(MARKED[1], thumb.__grip, "the grip itself")
+local along2 = CreateFrame("ScrollFrame", nil, UIParent)
+local thumb2 = along2:CreateTexture()
+ns.Host.Grip(thumb2, along2, ctl, -3)
+eq(#MARKED, 2, "out of a fight: marked at once")
+ns.Host.Grip(thumb2, along2, ctl, -3)
+eq(#MARKED, 2, "once per grip")
+""")
+    return s
+
+
+PAD_KIT = r"""
+CALLS = {}
+local function log(name) return function(...) CALLS[#CALLS + 1] = { name, ... } end end
+DaylightUI = { Pad = { On = function() return true end, Follow = log("Follow"), Settle = log("Settle"),
+	Rescan = log("Rescan"), KeepOff = log("KeepOff"), Remember = log("Remember"), Scrolls = log("Scrolls"),
+	Leaving = log("Leaving"), Returning = log("Returning"), Popup = log("Popup") } }
+SmartNavigation_AddJumpNavigationOverride = function(b, dir) CALLS[#CALLS + 1] = { "Edge", b, dir } end
+SMART_NAV_INPUT_DIRECTION = { UP = "up", DOWN = "down" }
+function Count(name) local n = 0 for _, c in ipairs(CALLS) do if c[1] == name then n = n + 1 end end return n end
+function Last(name) local got for _, c in ipairs(CALLS) do if c[1] == name then got = c end end return got end
+"""
+
+PAD_FIGHT = r"""
+local ns = NS_TestAddon
+local Pad = ns.Pad
+ok(type(Pad) == "table", "ns.Pad")
+local win = CreateFrame("Frame", nil, UIParent)
+local row = CreateFrame("Button", nil, win)
+Pad.Follow(win, function() end)
+Pad.Settle(row)
+eq(Count("Settle"), 1, "out of a fight: the kit settles at once")
+FIGHT = true
+local before = #CALLS
+Pad.Settle("first")
+Pad.Settle(row)
+Pad.Rescan(win)
+Pad.KeepOff(win)
+Pad.Remember(win)
+Pad.Skip(row)
+Pad.Edge(row, "DOWN", function() return true end)
+Pad.Leaving(win)
+Pad.Returning(win)
+eq(#CALLS, before, "in a fight: not one call reaches the kit or the game")
+eq(#MARKED, 0, "and no mark is set")
+FIGHT = false
+Fire("PLAYER_REGEN_ENABLED")
+eq(Count("Settle"), 2, "after the fight: one settle")
+eq(Last("Settle")[2], row, "on the latest aim")
+eq(Count("Rescan"), 1, "the rescan")
+eq(Count("KeepOff"), 1, "keep off")
+eq(Count("Remember"), 1, "remember")
+eq(#MARKED, 1, "the skip mark")
+eq(Count("Edge"), 1, "the edge")
+eq(Count("Leaving") + Count("Returning"), 0, "leaving and returning not replayed (Daylight UI tells the game again)")
+Fire("PLAYER_REGEN_ENABLED")
+eq(Count("Settle"), 2, "nothing twice")
+"""
+
+
+@case
+def Guide_pad_waits_out_a_fight():
+    s = State()
+    s.run(FIGHT_SETUP + PAD_KIT)
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(PAD_FIGHT)
+    return s
+
+
+@case
+def Guide_pad_waits_out_a_fight_without_host():
+    # (Its own queue when the plugin has no Host.AfterFight.)
+    s = State()
+    s.run(FIGHT_SETUP + PAD_KIT)
+    s.load("Guide.lua")
+    s.run(PAD_FIGHT)
+    return s
+
+
 # ---------------------------------------------------------------------------------------------
 # AH
 # ---------------------------------------------------------------------------------------------
