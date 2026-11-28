@@ -223,6 +223,9 @@ lib.impl = (function()
 		if added and type(tip.IsShown) == "function" and tip:IsShown() then tip:Show() end
 	end
 
+	-- After an error part way through a tooltip: nothing is being written any more.
+	function I.Reset() adding, added, current = nil, false, nil end
+
 	-- The one post-call, made when the first function is added; it calls the newest code.
 	local function Hook()
 		if S.hooked then return true end
@@ -233,9 +236,11 @@ lib.impl = (function()
 		end
 		S.hooked = true
 		TDP.AddTooltipPostCall(kinds.Item, function(tip, data)
-			local ok, err = pcall(lib.impl.OnItem, tip, data)
+			local impl = lib.impl
+			local ok, err = pcall(impl.OnItem, tip, data)
 			if not ok then
-				adding, current = nil, nil
+				-- (The state of the code that ran, which may be a newer copy's, not this one's.)
+				if type(impl.Reset) == "function" then pcall(impl.Reset) end
 				geterrorhandler()(err)
 			end
 		end)
