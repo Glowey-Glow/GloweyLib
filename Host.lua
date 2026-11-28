@@ -3278,7 +3278,14 @@ lib.impl = (function()
 	-- Daylight UI's options window is open (one fading out counts as closed).
 	function H.OptionsShown(host)
 		local f = host.standalone and S.win or _G.DaylightUIOptions
-		return type(f) == "table" and f.IsShown and f:IsShown() and (f:GetAlpha() or 0) > 0.5 or false
+		if type(f) ~= "table" or type(f.IsShown) ~= "function" then return false end
+		-- (Read, then asked whether secret, before any test: a secret one counts as closed.)
+		local secret = rawget(_G, "issecretvalue")
+		local okS, shown = pcall(f.IsShown, f)
+		if not okS or (secret and secret(shown)) or not shown then return false end
+		local okA, alpha = pcall(f.GetAlpha, f)
+		if not okA or type(alpha) ~= "number" or (secret and secret(alpha)) then return false end
+		return alpha > 0.5
 	end
 	function H.ToggleOptions(host)
 		if host.standalone then
@@ -3802,7 +3809,9 @@ lib.impl = (function()
 			tip.gloweyPlaced = nil
 			return
 		end
-		if not tip:IsShown() then return end
+		local okS, shown = pcall(tip.IsShown, tip)
+		local secret = rawget(_G, "issecretvalue")
+		if not okS or (secret and secret(shown)) or not shown then return end
 		placing = true
 		pcall(I.PlaceTipNow, tip, p.owner, p.opts)
 		placing = false

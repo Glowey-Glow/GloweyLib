@@ -5,6 +5,7 @@ plugins pin in their .pkgmeta.
 
 ## v1.0.0 (unreleased)
 
+- Host.lua (MINOR 14, still unreleased): OptionsShown and the tooltip re-placing ask issecretvalue of IsShown / GetAlpha before testing them; a secret one counts as not shown, no error.
 - First version: the files the plugins each carried, now in one place.
 - Host.lua MINOR 14, plus `ns.Host.PlaceTip(tip, owner, opts)`: a hover tooltip goes beside the
   window it belongs to (right, left, below, above: the first that fits, else the most room),

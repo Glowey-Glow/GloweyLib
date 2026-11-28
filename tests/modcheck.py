@@ -615,6 +615,47 @@ eq(S.Get("b"), true, "b")
     return s
 
 
+@case
+def Host_secret_tests():
+    # A secret IsShown / GetAlpha (this client's secret values): no comparison, no error; a secret
+    # one counts as not shown. A table stands in for a secret, so comparing it errors.
+    s = State()
+    s.load("Host.lua")
+    s.run(r"""
+local ns = NS_TestAddon
+local SECRET = {}
+issecretvalue = function(v) return v == SECRET end
+local S, I = GloweyHost.state, GloweyHost.impl
+local was = S.win
+S.win = { IsShown = function() return true end, GetAlpha = function() return SECRET end }
+local okA, shown = pcall(ns.Host.OptionsShown)
+ok(okA, "OptionsShown with a secret alpha: no error")
+eq(shown, false, "a secret alpha: not shown")
+S.win.IsShown = function() return SECRET end
+S.win.GetAlpha = function() return 1 end
+okA, shown = pcall(ns.Host.OptionsShown)
+ok(okA, "OptionsShown with a secret shown state: no error")
+eq(shown, false, "a secret shown state: not shown")
+S.win.IsShown = function() return true end
+eq(ns.Host.OptionsShown(), true, "plain and opaque: shown")
+S.win = was
+local placed = 0
+local realPlace = I.PlaceTipNow
+I.PlaceTipNow = function() placed = placed + 1 end
+local owner = {}
+local tip = { gloweyPlaced = { owner = owner }, GetOwner = function() return owner end,
+	GetAnchorType = function() return "ANCHOR_NONE" end, IsShown = function() return SECRET end }
+ok(pcall(I.ReplaceTip, tip), "ReplaceTip with a secret shown state: no error")
+eq(placed, 0, "a secret shown state: not placed again")
+tip.IsShown = function() return true end
+I.ReplaceTip(tip)
+eq(placed, 1, "shown: placed again")
+I.PlaceTipNow = realPlace
+issecretvalue = nil
+""")
+    return s
+
+
 # ---------------------------------------------------------------------------------------------
 # AH
 # ---------------------------------------------------------------------------------------------
