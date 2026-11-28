@@ -40,7 +40,9 @@
 --            "key"     the forms are English keys: returns L[form]; Russian's few defaults to the
 --                      line "<many>|few" when the file has one, else to many (Recipes).
 -- Plural forms: Russian one / few (2-4, 22-24, ...; not 12-14) / many; French one for 0 and 1;
--- Korean and Chinese (zhCN, zhTW) a single form (many); every other language one for exactly 1.
+-- Korean and Chinese (zhCN; zhTW too in "pick" and "key" modes, as Addon Skins and Recipes had it)
+-- a single form (many); every other language one for exactly 1. (In "format" mode a zhTW game, which
+-- no plugin has a file for, reads English text by the English rule: Essentials, Fishing and Gear.)
 -- In "format" mode Russian's few is a key ending in "#few" that only ruRU.lua carries (the caller
 -- passes it: ns.Plural(n, L["%d name"], L["%d names"], L["%d names#few"])); without one, many.
 --
@@ -107,7 +109,7 @@ lib.impl = (function()
 	end
 
 	-- The rule for a language: n (a whole number, not negative) -> "one" | "few" | "many".
-	function I.Form(locale)
+	function I.Form(locale, mode)
 		if locale == "ruRU" then
 			return function(n)
 				local ten, hundred = n % 10, n % 100
@@ -117,7 +119,7 @@ lib.impl = (function()
 			end
 		elseif locale == "frFR" then
 			return function(n) return n <= 1 and "one" or "many" end
-		elseif locale == "koKR" or locale == "zhCN" or locale == "zhTW" then
+		elseif locale == "koKR" or locale == "zhCN" or (locale == "zhTW" and (mode == "pick" or mode == "key")) then
 			return function() return "many" end
 		end
 		return function(n) return n == 1 and "one" or "many" end
@@ -192,8 +194,8 @@ lib.impl = (function()
 			return L["%s (%s)"]:format(name, who)
 		end
 
-		local FORM = I.Form(locale)
 		local mode = opts.plural
+		local FORM = I.Form(locale, mode)
 		if mode == "pick" then
 			function pns.Plural(n, one, many, few)
 				n = math.floor(math.abs(tonumber(n) or 0))
