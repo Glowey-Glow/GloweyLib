@@ -842,18 +842,18 @@ def Handover_specs():
     s.run(r"""
 local H = NS_TestAddon.Handover
 TestAddonDB = {}
--- Field: Mastercraft's saved settings.
-MastercraftDB = { settings = { tipTeaches = true } }
-eq(H.Take("TestAddon", "mc", H.Field("Mastercraft", "MastercraftDB.settings", "fishAfterFight")), false, "not loaded: not taken")
-LOADED_ADDONS = { Mastercraft = true }
-eq(H.Take("TestAddon", "mc", H.Field("Mastercraft", "MastercraftDB.settings", "fishAfterFight")), true, "Field")
-eq(MastercraftDB.settings.fishAfterFight, false, "written")
-H.Take("TestAddon", "hide", H.Field("Mastercraft", function() return MastercraftDB.settings end, "fishHideUI", "never"))
-eq(MastercraftDB.settings.fishHideUI, "never", "Field with a root function and an off")
+-- Field: another addon's saved settings.
+OtherAddonDB = { settings = { teaches = true } }
+eq(H.Take("TestAddon", "mc", H.Field("OtherAddon", "OtherAddonDB.settings", "afterFight")), false, "not loaded: not taken")
+LOADED_ADDONS = { OtherAddon = true }
+eq(H.Take("TestAddon", "mc", H.Field("OtherAddon", "OtherAddonDB.settings", "afterFight")), true, "Field")
+eq(OtherAddonDB.settings.afterFight, false, "written")
+H.Take("TestAddon", "hide", H.Field("OtherAddon", function() return OtherAddonDB.settings end, "hideUI", "never"))
+eq(OtherAddonDB.settings.hideUI, "never", "Field with a root function and an off")
 eq(H.GiveAll("TestAddon"), 0, "GiveAll")
-eq(MastercraftDB.settings.fishAfterFight, nil, "unset again")
-eq(MastercraftDB.settings.fishHideUI, nil, "unset again")
-MastercraftDB = nil
+eq(OtherAddonDB.settings.afterFight, nil, "unset again")
+eq(OtherAddonDB.settings.hideUI, nil, "unset again")
+OtherAddonDB = nil
 eq(H.Take("TestAddon", "mc"), false, "its table gone: not taken")
 -- CVar.
 CVARS = { autoLootDefault = "0", softTargetInteract = "3" }
@@ -900,7 +900,7 @@ NS_TestAddon.Guide = { Note = function(title, body, main, other, onClose)
 	return true
 end }
 local picked
-local spec = { owner = "TestAddon", id = "mastercraft", title = function() return "T" end, body = "B",
+local spec = { owner = "TestAddon", id = "other", title = function() return "T" end, body = "B",
 	main = { "Ours", function() picked = "ours" end }, other = { "Theirs", function() picked = "theirs" end } }
 local shown, why = H.AskOnce(spec)
 ok(not shown and why == "later", "can't show: later (" .. tostring(why) .. ")")
@@ -915,10 +915,10 @@ RunTimers(2)
 eq(NOTES, 2, "the retry")
 ok(LAST and LAST.title == "T" and LAST.body == "B", "title from a function, body")
 eq(LAST.main[1], "Ours", "main label")
-eq(TestAddonDB.handover.asked.mastercraft, nil, "not asked until answered")
+eq(TestAddonDB.handover.asked.other, nil, "not asked until answered")
 LAST.other[2]()
 eq(picked, "theirs", "the answer's fn")
-eq(TestAddonDB.handover.asked.mastercraft, true, "asked once answered")
+eq(TestAddonDB.handover.asked.other, true, "asked once answered")
 shown, why = H.AskOnce(spec)
 eq(why, "asked", "never again")
 -- The X answers too.
@@ -994,6 +994,147 @@ eq(picked, "ours", "answered")
 eq(TestAddonDB.handover.asked.q, true, "asked")
 eq(select(2, ns.Handover.AskOnce({ owner = "TestAddon", id = "q", title = "t", body = "b", main = { "M", function() end } })), "asked", "once")
 """)
+    return s
+
+
+# ---------------------------------------------------------------------------------------------
+# Notices: the one Mastercraft notice for the whole suite
+# ---------------------------------------------------------------------------------------------
+NOTICE_SETUP = r"""
+POPUPS = 0
+LINES = 0
+StaticPopup_Show = function(which) if which == "GLOWEY_MASTERCRAFT_NOTICE" then POPUPS = POPUPS + 1 end return nil end
+DEFAULT_CHAT_FRAME.AddMessage = function(_, msg) if tostring(msg):find("Mastercraft", 1, true) then LINES = LINES + 1 end end
+"""
+
+
+def notices(plugins, mastercraft=True, srcs=None, after=""):
+    s = State()
+    s.run(NOTICE_SETUP)
+    for i, p in enumerate(plugins):
+        s.load("Notices.lua", p, srcs[i] if srcs else None)
+    s.run("LOADED_ADDONS = { %s }" % ("Mastercraft = true" if mastercraft else ""))
+    s.run(after or r"""
+Fire("PLAYER_ENTERING_WORLD", true, false)
+RunTimers(60)
+""")
+    return s
+
+
+@case
+def Notices_one_for_several():
+    s = notices(["PluginA", "PluginB", "PluginC", "PluginD"])
+    s.run(r"""
+eq(POPUPS, 1, "one popup for every plugin")
+eq(LINES, 1, "one chat line")
+eq(Registered("PLAYER_ENTERING_WORLD"), 0, "the event let go")
+ok(StaticPopupDialogs.GLOWEY_MASTERCRAFT_NOTICE.text:find("deemed predatory", 1, true), "the text")
+eq(StaticPopupDialogs.GLOWEY_MASTERCRAFT_NOTICE.button1, OKAY, "an OK button")
+Fire("PLAYER_ENTERING_WORLD", false, false)
+RunTimers(60)
+eq(POPUPS, 1, "once per login")
+""")
+    return s
+
+
+@case
+def Notices_none_without_mastercraft():
+    s = notices(["PluginA", "PluginB"], mastercraft=False)
+    s.run(r"""
+eq(POPUPS, 0, "no popup")
+eq(LINES, 0, "no chat line")
+eq(Registered("PLAYER_ENTERING_WORLD"), 0, "the event let go")
+""")
+    return s
+
+
+@case
+def Notices_not_on_reload():
+    s = notices(["PluginA", "PluginB"], after=r"""
+Fire("PLAYER_ENTERING_WORLD", false, true)
+RunTimers(60)
+""")
+    s.run('eq(POPUPS, 0, "a /reload: not again")')
+    return s
+
+
+@case
+def Notices_waits_out_a_fight():
+    s = notices(["PluginA"], after=r"""
+FIGHT = true
+InCombatLockdown = function() return FIGHT end
+Fire("PLAYER_ENTERING_WORLD", true, false)
+RunTimers(30)
+eq(POPUPS, 0, "not in a fight")
+FIGHT = false
+RunTimers(30)
+eq(POPUPS, 1, "after it")
+""")
+    return s
+
+
+@case
+def Notices_gives_up_in_a_long_fight():
+    s = notices(["PluginA"], after=r"""
+InCombatLockdown = function() return true end
+Fire("PLAYER_ENTERING_WORLD", true, false)
+RunTimers(600)
+eq(POPUPS, 0, "never in a fight")
+TIMERS = 0
+local after = C_Timer.After
+C_Timer.After = function(...) TIMERS = TIMERS + 1 return after(...) end
+RunTimers(600)
+eq(TIMERS, 0, "a bounded wait: no timer left running")
+""")
+    return s
+
+
+@case
+def Notices_translated():
+    s = notices(["PluginA"], after=r"""
+GetLocale = function() return "esMX" end
+Fire("PLAYER_ENTERING_WORLD", true, false)
+RunTimers(60)
+ok(StaticPopupDialogs.GLOWEY_MASTERCRAFT_NOTICE.text:find("Glowey ya no lo admiten", 1, true), "esMX reads esES")
+local T = GloweyNotices.impl.TEXT
+for _, loc in ipairs({ "enUS", "deDE", "esES", "frFR", "koKR", "ruRU", "zhCN" }) do
+	ok(type(T[loc]) == "string" and T[loc]:find("Mastercraft", 1, true), "text for " .. loc)
+end
+GetLocale = function() return "ptBR" end
+eq(GloweyNotices.impl.Text(), T.enUS, "English for any other")
+""")
+    return s
+
+
+def _notices_mixed(newer_first):
+    src = lib_src("Notices.lua")
+    src2 = newer(src)
+    srcs = [src2, src, src] if newer_first else [src, src2, src]
+    s = notices(["PluginA", "PluginB", "PluginC"], srcs=srcs)
+    s.run(r"""
+eq(GloweyNotices.minor, %d, "the newest MINOR installed")
+eq(GloweyNotices.impl.Marker and GloweyNotices.impl.Marker(), "new", "the newest code")
+eq(POPUPS, 1, "one popup from mixed copies")
+eq(LINES, 1, "one chat line from mixed copies")
+""" % (C.minor_of(src) + 1))
+    return s
+
+
+@case
+def Notices_mixed_older_first():
+    return _notices_mixed(False)
+
+
+@case
+def Notices_mixed_newer_first():
+    return _notices_mixed(True)
+
+
+@case
+def Notices_dev_toc_registers_nothing():
+    s = State()
+    s.load("Notices.lua", "GloweyLib")
+    s.run('eq(Registered("PLAYER_ENTERING_WORLD"), 0, "the dev .toc: no frame")')
     return s
 
 

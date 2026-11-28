@@ -19,7 +19,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
 
 GLOBALS = ["GloweyHost", "GloweyHub", "GloweyUpdate", "GloweyErrorTag", "GloweyGuide", "GloweyTipFallback",
-           "GloweyLocale", "GloweyText", "GloweyItems", "GloweySettings", "GloweyAH", "GloweyHandover"]
+           "GloweyLocale", "GloweyText", "GloweyItems", "GloweySettings", "GloweyAH", "GloweyHandover",
+           "GloweyNotices"]
 
 SETUP = r"""
 SENT = {}
@@ -37,6 +38,8 @@ Enum = Enum or {} Enum.TooltipDataType = Enum.TooltipDataType or { Item = 0 }
 PRINTS = {}
 print = function(...) PRINTS[#PRINTS + 1] = tostring((...)) end
 IsInGuild = function() return true end
+NOTICES = 0
+StaticPopup_Show = function(which) if which == "GLOWEY_MASTERCRAFT_NOTICE" then NOTICES = NOTICES + 1 end return nil end
 META = {}
 C_AddOns.GetAddOnMetadata = function(name, field)
 	local m = META[name]
@@ -54,6 +57,7 @@ Fire("PLAYER_ENTERING_WORLD", true, false)
 RunTimers(30)
 local R = {}
 R.chatFrames = count("CHAT_MSG_ADDON")
+R.notices = NOTICES
 R.bugCallbacks = BUGCBS
 R.tipPosts = #TIPPOSTS
 R.prefixes = PREFIXES
@@ -131,7 +135,8 @@ def run(mix):
                     if mi is not None:
                         uses[name]["minors"][base] = mi
             load(comp(src, "@" + name + "/" + f), name, ns)
-    L.execute("LOADED_ADDONS = {}")
+    # (Mastercraft loaded: the suite's one notice, Notices.lua.)
+    L.execute("LOADED_ADDONS = { Mastercraft = true }")
     for n in names:
         L.execute("LOADED_ADDONS['%s'] = true Fire('ADDON_LOADED', '%s')" % (n, n))
     g.GLOBALS = L.table_from(GLOBALS)
@@ -171,6 +176,8 @@ def run(mix):
         ms = [u["minors"][base] for u in uses.values() if base in u["minors"]]
         if ms:
             check(R.minors[glob] == max(ms), "%s minor %s, want %d" % (glob, R.minors[glob], max(ms)))
+    want_notices = 1 if any("Notices.lua" in u["new"] for u in uses.values()) else 0
+    check(R.notices == want_notices, "Mastercraft notices: %d, want %d" % (R.notices, want_notices))
     members = lua_list(R.members)
     if any("Hub.lua" in u["new"] or "Hub.lua" in u["old"] for u in uses.values()):
         for nm in names:

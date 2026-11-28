@@ -31,6 +31,7 @@ MODULES = {
     "Settings.lua": "GloweySettings",
     "AH.lua": "GloweyAH",
     "Handover.lua": "GloweyHandover",
+    "Notices.lua": "GloweyNotices",
 }
 
 

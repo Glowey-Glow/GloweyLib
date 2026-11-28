@@ -28,3 +28,6 @@ plugins pin in their .pkgmeta.
   Auction House claim list, `_G.GloweyAHBusy` as before; Daylight UI's Auction House and the house
   key), Handover.lua (take and give back other addons' settings exactly; the ask-once question).
 - tests/modcheck.py: each new module's behavior, beside a newer copy of itself, and its load cost.
+- Notices.lua MINOR 1 (README, The shared services): Mastercraft is no longer supported (it was
+  deemed predatory); with it loaded, one popup and one chat line once per login for the whole suite,
+  in all seven languages. Handover's examples no longer name Mastercraft.

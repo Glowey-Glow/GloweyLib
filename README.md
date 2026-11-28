@@ -19,6 +19,7 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 | `Settings.lua` | 1 | The cached settings reader: `ns.Settings.New(ADDON, DEFAULTS)` | `_G.GloweySettings` |
 | `AH.lua` | 1 | Who uses the Auction House (`Claim` / `Busy`), Daylight UI's Auction House, the house key; `ns.AH` | `_G.GloweyAH` (claims: `_G.GloweyAHBusy`) |
 | `Handover.lua` | 1 | Taking another addon's (or Daylight UI's, or a CVar's) setting and giving it back exactly; the ask-once question; `ns.Handover` | `_G.GloweyHandover` |
+| `Notices.lua` | 1 | One notice for the whole suite at login: with Mastercraft loaded, that it was deemed predatory and is no longer supported (popup and chat line, once) | `_G.GloweyNotices` |
 
 ## How a plugin embeds it
 
@@ -37,7 +38,8 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
    `Locales\Locales.lua` (Locale works before Host.lua), then after the locales `Host.lua`,
    `Hub.lua`, `Update.lua`, `Guide.lua`, `TipFallback.lua`, `Items.lua`, `Settings.lua`, `AH.lua`
    and `Handover.lua` where the plugin needs them (Settings and Handover find `ns.API`, `ns.DUI`
-   and `ns.Guide` at the time of each call). Only the modules it uses.
+   and `ns.Guide` at the time of each call). Only the modules it uses, and `Notices.lua` in every
+   plugin (anywhere after `ErrorTag.lua`).
 4. `## X-Glowey-Prefix: <prefix>` in the `.toc` names its addon-message prefix (16 characters at
    most). Keep the one the plugin always had, or older releases stop hearing newer ones.
 5. Local work: make the plugin's `Libs\GloweyLib` a junction to this folder:
@@ -58,7 +60,7 @@ need it.
 Each binds one table in the plugin's `ns` (`ns.Text`, `ns.Items`, ...): the same table for every
 plugin, whose every function is looked up in the newest `lib.impl` at the time of the call. Nothing
 runs at load beyond that: no frame, event, timer or OnUpdate until a plugin asks (checked by
-`tests/modcheck.py`). Every call into another addon (Daylight UI's inside parts, AHDB, Mastercraft,
+`tests/modcheck.py`). Every call into another addon (Daylight UI's inside parts, AHDB,
 Auctionator) is checked and wrapped in a pcall; a secret value is never compared or stored.
 
 **Locale** (`Locale.lua`). `ns.Locale.New(ADDON, ns, GAME, opts)` from the plugin's
@@ -114,13 +116,23 @@ was put back on; a value already off is not taken. `Give(owner, key)` writes it 
 drops the record only when that write went through (a value the player changed since is left as
 theirs). `GiveAll`, `Pending` (for Revert buttons), `Taken`, `Define` (get/set for a session that
 never took it), `Adopt` (an old record moved in), `Use(owner, store)` (Gear: per character).
-Specs: `Field(addon, "MastercraftDB.settings", field[, off])`, `CVar(name[, off])`,
+Specs: `Field(addon, "OtherAddonDB.settings", field[, off])`, `CVar(name[, off])`,
 `Dui(scope, path[, off])`. `AskOnce{ owner, id, title, body, main, other, onClose, when, ... }`:
 the question on the plugin's own guide note (`ns.Guide.Note`), asked once answered, retried a few
 times when it can't show (a bounded wait, never a poll). Replaces Essentials BuffManners.lua
 :95-227 (duiGave) and :240-266 (AskSelfBy), Fishing Core.lua:2503-2563, Recipes Tips.lua:346-390,
 Gear Overlap.lua:118-266 (its State/Took/Apply), Addon Skins Core.lua:2658-2790 (ns.Handover's
-engine; its Choices.lua window stays), and the three MastercraftSettings() (about 350 lines).
+engine; its Choices.lua window stays) (about 350 lines).
+
+**Notices** (`Notices.lua`). In every plugin's .toc, binding nothing in `ns`: the notice the whole
+suite shows once. With Mastercraft loaded, 8 seconds after the first loading screen of a login
+(not a /reload), out of a fight (tried again every 20 seconds, 6 times at most), the game's popup
+(`GLOWEY_MASTERCRAFT_NOTICE`, with an OK button; Daylight UI dresses it) and one chat line say
+"Mastercraft was deemed predatory and should be removed. Glowey's addons no longer support it."
+The first plugin to load makes the one frame (`PLAYER_ENTERING_WORLD`, let go once heard); every
+other shares `lib.state`, so it shows once however many plugins are installed. Its text is in the
+module (`I.TEXT` by `GetLocale()`, esMX reading esES, English otherwise): the library has no locale
+files.
 
 ## The MINOR rule
 
@@ -169,11 +181,13 @@ elsewhere. Released copies are read straight from the plugin repos with `git sho
   Guide.lua's real note, AH beside the claim code Recipes' and Gear's releases carry), then each
   module beside a newer copy of itself in both load orders (the newest installed, every binding
   reaching it, state kept), and loading them all costing no frame, event or timer
-  (`python -I tests/modcheck.py Items AH` runs only those cases).
+  (`python -I tests/modcheck.py Items AH` runs only those cases); Notices: one notice with several
+  plugins and with mixed copies, none without Mastercraft or on a /reload, a bounded wait in a fight.
 - `tests/mixcheck.py`: all five plugins in one Lua state on the harness's fake game, each from its
   working copy or a release (`python -I tests/mixcheck.py DaylightFishing@v1.10.1 GloweyGear ...`;
   `@latest` works too). With no arguments: all working copies, each plugin's latest release among
   the others (loaded first and last), then all latest releases. Checks one listener where copies
   share one, each version heard and answered once, each error tagged once (and GloweyLib's own with
-  its module), the newest MINOR installed, every guide hearing a fight.
+  its module), the newest MINOR installed, every guide hearing a fight, and with Mastercraft loaded
+  one notice (none from releases without Notices.lua).
 - `tests/run.py` runs all four.

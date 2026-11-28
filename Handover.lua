@@ -8,7 +8,7 @@
 --
 --   ns.Handover.Take(owner, key, get, set, off)  -> true while taken
 --        owner: the plugin ("DaylightFishing"); key: a name for the setting, one per owner
---        ("mastercraft.fishAfterFight"); get() reads it; set(value) writes it (false back, or an
+--        ("other.afterFight"); get() reads it; set(value) writes it (false back, or an
 --        error, means it wasn't written); off: the value that means "off" (default false).
 --        get may instead be a spec { get, set, off, ready } (Handover.Field / CVar / Dui make one).
 --        The first take keeps the value it had (nil: unset, its default) in the owner's saved table,
@@ -26,7 +26,7 @@
 --   ns.Handover.Define(owner, key, spec)  get/set/off/ready for key without taking it (so Give and
 --        GiveAll work in a session that never took it: at login, before anything else runs)
 --   ns.Handover.Adopt(owner, key, was)  a record the plugin kept its own way before (Fishing's
---        db.mastercraftWas, Essentials' duiGave, ...) moved in, when there is none yet
+--        old db.*Was fields, Essentials' duiGave, ...) moved in, when there is none yet
 --   ns.Handover.Use(owner, store)  where the owner's records live: a table, or a function returning
 --        one (Gear: one per character GUID, as a value taken under one character's profile of the
 --        other addon must go back there). Default: <owner>DB.handover (made when missing, the
@@ -34,9 +34,9 @@
 --        { v = the value before (nil: unset), at = time() }; store.asked[id] = true (AskOnce).
 --
 --   ns.Handover.Field(addon, root, field[, off])  a spec for a field of another addon's saved table:
---        root is a dotted global path ("MastercraftDB.settings") or a function returning the table;
---        ready while addon is loaded and the table is there. (Mastercraft reads its settings live:
---        the change holds at once. The MastercraftSettings() of Fishing, Recipes and Essentials.)
+--        root is a dotted global path ("OtherAddonDB.settings") or a function returning the table;
+--        ready while addon is loaded and the table is there (for an addon that reads its settings
+--        live, so the change holds at once).
 --   ns.Handover.CVar(name[, off])  a spec for a CVar (C_CVar; nil back = its default)
 --   ns.Handover.Dui(scope, path[, off])  a spec for one of Daylight UI's settings (its API.GetSetting
 --        and DaylightUI:Set, which says false while that module is off); ready while the real
@@ -55,11 +55,11 @@
 --
 -- Based on Essentials BuffManners.lua:86-227 (duiGave: kept with the value, nil = default; given
 -- back only once Daylight UI took the write; a re-entry guard for its own writes; AskSelfBy's
--- bounded retries, :240-266), Fishing Core.lua:2503-2563 (Mastercraft's fishAfterFight /
--- fishHideUI kept in db.mastercraftWas / mastercraftHideWas, AskMastercraft), Recipes
--- Tips.lua:346-390 (tipTeaches), Gear Overlap.lua:118-266 (a value already off is the player's, no
--- rival; kept per character GUID; given back only while still off), Addon Skins Core.lua:2658-2790
--- (ns.Handover: an `off` other than false, `ready`, nothing switched before the player answered).
+-- bounded retries, :240-266), Fishing's and Recipes' old hand-overs (a field of another addon's
+-- saved settings kept in db.*Was, asked once), Gear Overlap.lua:118-266 (a value already off is
+-- the player's, no rival; kept per character GUID; given back only while still off), Addon Skins
+-- Core.lua:2658-2790 (ns.Handover: an `off` other than false, `ready`, nothing switched before the
+-- player answered).
 --
 -- Shared (MINOR 1): one global, _G.GloweyHandover; the copy with the highest MINOR provides the code
 -- (lib.impl), called at the time of each call. The get/set functions live for the session in
