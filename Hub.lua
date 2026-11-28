@@ -3,9 +3,10 @@
 -- (_G.GloweyHub.impl), so raise MINOR with any change, and keep equal MINORs identical.
 -- MINOR 2: the member list is open. I.MEMBERS keeps the plugins named before; any other addon joins
 -- with ns.Hub.Register(addon) (each plugin embedding this file is registered as it loads), or,
--- counted before it loads, with "## X-Glowey-Hub: 1" in its .toc.
+-- counted before it loads, with "## X-Glowey-Hub: 1" in its .toc. The fold counts the plugins that
+-- joined, not the ones on: a lone plugin keeps its own section, and both fold as the second joins.
 --
--- With Daylight UI loaded and two or more of these plugins on for this character, their sections
+-- With Daylight UI loaded and two or more of these plugins joined (loaded with pages), their sections
 -- on the options window's rail fold into one: "Glowey's". Its page list has a row for each
 -- plugin (an overview with a button for each of its pages). Picking a plugin opens its pages
 -- under it and closes the one open before. While the player searches, every page is listed, so
@@ -49,6 +50,7 @@ lib.impl = (function()
 	I.INDENT = "   "
 	I.TOC_FIELD = "X-Glowey-Hub"
 	S.members = S.members or {}        -- the added members, in order (MINOR 2)
+	S.joined = S.joined or {}          -- the specs of the plugins that joined Daylight UI with pages, in order
 
 	local function Known(addon)
 		for _, name in ipairs(I.MEMBERS) do
@@ -66,8 +68,8 @@ lib.impl = (function()
 		S.members[#S.members + 1] = addon
 	end
 
-	-- The addons whose .toc carries "## X-Glowey-Hub", installed but maybe not loaded yet. Read
-	-- once, when the hub is first asked whether it's on.
+	-- The addons whose .toc carries "## X-Glowey-Hub", installed but maybe not loaded yet (for their
+	-- place on the list). Read once, when the first plugin folds.
 	local function Scan()
 		if S.scanned then return end
 		S.scanned = true
@@ -104,39 +106,20 @@ lib.impl = (function()
 		return #list + 1
 	end
 
-	-- Whether an addon is on for this character and will load (or has).
-	local function On(addon)
-		local api = C_AddOns
-		local loaded = api and api.IsAddOnLoaded or IsAddOnLoaded
-		if type(loaded) == "function" then
-			local ok, yes = pcall(loaded, addon)
-			if ok and yes then return true end
-		end
-		local info = api and api.GetAddOnInfo or GetAddOnInfo
-		if type(info) ~= "function" then return false end
-		local ok, _, _, _, loadable = pcall(info, addon)
-		return ok and loadable == true
-	end
-
 	-- The real Daylight UI (not the plugins' stand-in, Host.lua).
 	local function Dui(dui)
 		local D = _G.DaylightUI
 		return type(D) == "table" and dui == D and type(D.RegisterPlugin) == "function" and D or nil
 	end
 
-	-- Whether the plugins fold into the hub: Daylight UI is here and two or more of them are on.
-	-- Decided once, the same way by each plugin.
+	-- Whether the plugins fold into the hub: Daylight UI is here and two or more of them have joined
+	-- (a plugin that is on but stopped at load, never joining, isn't counted: a lone plugin keeps
+	-- its own section). An older copy (MINOR 1) that joined first decided it once by the plugins on
+	-- (S.active); its answer stands.
 	function I.Active(dui)
 		if not Dui(dui) then return false end
-		if S.active == nil then
-			Scan()
-			local n = 0
-			for _, addon in ipairs(I.Members()) do
-				if On(addon) then n = n + 1 end
-			end
-			S.active = n >= 2
-		end
-		return S.active
+		if S.active ~= nil then return S.active == true end
+		return not S.stuck and #S.joined >= 2
 	end
 
 	-- While the options window's search has results up, every page is listed. The box empties
@@ -227,38 +210,63 @@ lib.impl = (function()
 		}
 	end
 
+	-- A joined plugin's pages, moved under the hub. Its module table is the one Daylight UI keeps:
+	-- Daylight UI reads the pages and section when it enables the module, at PLAYER_LOGIN, so the
+	-- first plugin to join is still folded when the second one joins.
+	local function Fold(spec)
+		local addon, mod = spec.addon, spec.module
+		local opts = mod.options
+		if not Section(Dui(spec.dui), spec) then return false end
+		Scan()
+		WatchSearch()
+		local pages = {}
+		for _, p in ipairs(opts.pages) do
+			local own, show = p.hidden, p.onShow
+			local q = {}
+			for k, v in pairs(p) do q[k] = v end
+			q.label = I.INDENT .. tostring(p.label or p.id)
+			q.hidden = function(get)
+				if own and own(get) == true then return true end
+				return not (S.open == addon or Searching())
+			end
+			q.onShow = function(...)
+				I.Open(addon)
+				if show then return show(...) end
+			end
+			pages[#pages + 1] = q
+		end
+		table.insert(pages, 1, Overview(addon, spec.plugin, opts.pages, spec.words or {}))
+		mod.options = { pages = pages }
+		mod.section = I.SECTION
+		mod.pageOrder = Rank(addon) * 1000
+		return true
+	end
+
 	-- Registers a plugin and its module with Daylight UI (or the plugins' stand-in), folding its
 	-- pages into the hub when that's on. spec: { addon, dui, plugin (RegisterPlugin's table),
 	-- module (RegisterModule's table), words = { open, pages }, hubIcon, hubBlurb, hubDesc }.
+	-- The first plugin to join keeps its own section until a second one joins; then both fold.
 	function I.Join(spec)
 		local D, addon = spec.dui, spec.addon
 		D:RegisterPlugin(addon, spec.plugin)
 		local mod = spec.module
 		local opts = mod.options
 		local real = Dui(D)
-		if real and I.Active(D) and type(opts) == "table" and type(opts.pages) == "table" and #opts.pages > 0
-			and Section(real, spec) then
-			WatchSearch()
-			local pages = {}
-			for _, p in ipairs(opts.pages) do
-				local own, show = p.hidden, p.onShow
-				local q = {}
-				for k, v in pairs(p) do q[k] = v end
-				q.label = I.INDENT .. tostring(p.label or p.id)
-				q.hidden = function(get)
-					if own and own(get) == true then return true end
-					return not (S.open == addon or Searching())
+		if real and type(opts) == "table" and type(opts.pages) == "table" and #opts.pages > 0 then
+			if S.active ~= nil then
+				-- (An older copy joined first and decided.)
+				if S.active == true then Fold(spec) end
+			elseif not S.stuck then
+				local joined = S.joined
+				joined[#joined + 1] = spec
+				if #joined == 2 then
+					-- (The first one, already registered: folded while Daylight UI hasn't read it yet;
+					-- after that, as when a plugin joins after login, nothing folds.)
+					local first = joined[1]
+					if first.module.enabled or not Fold(first) then S.stuck = true end
 				end
-				q.onShow = function(...)
-					I.Open(addon)
-					if show then return show(...) end
-				end
-				pages[#pages + 1] = q
+				if #joined >= 2 and not S.stuck then Fold(spec) end
 			end
-			table.insert(pages, 1, Overview(addon, spec.plugin, opts.pages, spec.words or {}))
-			mod.options = { pages = pages }
-			mod.section = I.SECTION
-			mod.pageOrder = Rank(addon) * 1000
 		end
 		D:RegisterModule(addon, mod)
 	end
