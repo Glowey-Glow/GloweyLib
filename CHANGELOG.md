@@ -33,3 +33,8 @@ plugins pin in their .pkgmeta.
 - Notices.lua MINOR 1 (README, The shared services): Mastercraft is no longer supported (it was
   deemed predatory); with it loaded, one popup and one chat line once per login for the whole suite,
   in all seven languages. Handover's examples no longer name Mastercraft.
+- Items: ITEM_DATA_LOAD_RESULT ends a wait too (a failed load calls fn(id, false) once), both
+  events heard only while something waits; `Want(itemID, owner, fn, noRequest)` and `Wait(itemID,
+  owner, fn)` for callers that ask the game at their own pace (Gear's parked rows).
+- Handover: `restore = "always"` on a spec gives the kept value back whatever the setting is now
+  (Addon Skins' hand-overs).

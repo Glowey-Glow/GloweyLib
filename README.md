@@ -84,13 +84,17 @@ and Halo.lua:190-262, Fishing Core.lua:2565-2640, Recipes Core.lua:221-248 (its 
 for a non-string: keep `Fold(x or "")`) and Calc.lua:675-686, Gear Window.lua:855-866 /
 Quest.lua:81-84 / Game.lua:442, Addon Skins Status.lua:250-254 (about 250 lines).
 
-**Items** (`Items.lua`). `Want(itemID, owner, fn)` -> true when the data is there (fn not called),
-else false: the game is asked to load it and `fn(itemID, success)` runs once when it comes. One
-frame for all; `GET_ITEM_INFO_RECEIVED` registered only while something waits (Fishing's pattern,
+**Items** (`Items.lua`). `Want(itemID, owner, fn[, noRequest])` -> true when the data is there
+(fn not called), else false: the game is asked to load it (not with `noRequest`: the caller asks
+at its own pace) and `fn(itemID, success)` runs once when it comes (`GET_ITEM_INFO_RECEIVED` or
+`ITEM_DATA_LOAD_RESULT`, whichever is first; success false for a failed load, the wait dropped
+either way). `Wait(itemID, owner, fn)`: the item's next event whatever the cache says, nothing
+asked. One frame for all; both events registered only while something waits (Fishing's pattern,
 Core.lua:2462-2474), one table lookup for an item nobody waits for. `Drop(owner[, itemID])`,
 `Waiting(itemID[, owner])`, `Name(itemID, fallback)`, `Info(itemID)` (guarded), `Cached`,
-`Request`. Replaces the always-on listeners in Recipes Core.lua:426 / Shop.lua:2829-2838 and Gear
-Core.lua:418-427 (the parked-item waits there), and Fishing Core.lua:2462-2474, :1738-1745.
+`Request`. Replaces the always-on listeners in Recipes Core.lua:426 / Shop.lua:2829-2838, Gear
+Core.lua:418-427, Window.lua's parked rows and Market.lua's rows without a link (their own
+measured asks kept), and Fishing Core.lua:2462-2474, :1738-1745.
 
 **Settings** (`Settings.lua`). `local Set = ns.Settings.New(ADDON, DEFAULTS)`: `Set.Get(path)`,
 `Set.Reader(prefix)`, `Set.Set(path, value)` (true once written), `Set.Forget()`. A value the API
@@ -114,7 +118,7 @@ Check.lua:333-347 (about 330 lines).
 unset) in `<owner>DB.handover.took[key]` once the write went through, and sets it off again if it
 was put back on; a value already off is not taken. `Give(owner, key)` writes it back exactly and
 drops the record only when that write went through (a value the player changed since is left as
-theirs). `GiveAll`, `Pending` (for Revert buttons), `Taken`, `Define` (get/set for a session that
+theirs, unless the spec says `restore = "always"`: Addon Skins). `GiveAll`, `Pending` (for Revert buttons), `Taken`, `Define` (get/set for a session that
 never took it), `Adopt` (an old record moved in), `Use(owner, store)` (Gear: per character).
 Specs: `Field(addon, "OtherAddonDB.settings", field[, off])`, `CVar(name[, off])`,
 `Dui(scope, path[, off])`. `AskOnce{ owner, id, title, body, main, other, onClose, when, ... }`:

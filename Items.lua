@@ -1,11 +1,17 @@
 -- Items.lua: part of GloweyLib, embedded in Glowey's plugins (Libs\GloweyLib). Waiting for an
 -- item's data, and reading it guarded:
 --
---   ns.Items.Want(itemID, owner, fn)  -> true when the item's data is there already (fn is not
---        called), else false: the game is asked to load it, and fn(itemID, success) runs once when
---        GET_ITEM_INFO_RECEIVED says it came (success false: the game has no such item). One wait
---        per owner and item: asking again replaces fn. owner is any key (a string, a frame). An
---        item the game says doesn't exist (C_Item.DoesItemExistByID false) is not waited for.
+--   ns.Items.Want(itemID, owner, fn[, noRequest])  -> true when the item's data is there already
+--        (fn is not called), else false: the game is asked to load it (not with noRequest: for a
+--        caller that asks at its own measured pace), and fn(itemID, success) runs once when
+--        GET_ITEM_INFO_RECEIVED or ITEM_DATA_LOAD_RESULT says it came (success false: the game has
+--        no such item, or the load failed; the wait is dropped either way). One wait per owner and
+--        item: asking again replaces fn. owner is any key (a string, a frame). An item the game
+--        says doesn't exist (C_Item.DoesItemExistByID false) is not waited for.
+--   ns.Items.Wait(itemID, owner, fn)  -> true once waiting: fn(itemID, success) on the item's next
+--        event, whatever the cache says now, and nothing asked of the game (the caller asks). For
+--        an item the game holds but can't answer for yet (Gear's parked rows), or one whose load
+--        the caller has asked for already.
 --   ns.Items.Drop(owner[, itemID])    the owner's waits let go (all of them, or that item's)
 --   ns.Items.Waiting(itemID[, owner]) -> whether anyone (or that owner) waits for it
 --   ns.Items.Name(itemID, fallback)   -> the item's name in the game's language, or fallback while
@@ -13,12 +19,13 @@
 --   ns.Items.Info(itemID)             -> C_Item.GetItemInfo's answers (all of them), guarded: nothing
 --        when it errors or hasn't the data
 --
--- One frame for every plugin, and GET_ITEM_INFO_RECEIVED registered on it only while anything
--- waits: at an Auction House that event comes by the tens of thousands (every item anybody's code
+-- One frame for every plugin, and GET_ITEM_INFO_RECEIVED and ITEM_DATA_LOAD_RESULT registered on
+-- it only while anything waits: at an Auction House that event comes by the tens of thousands (every item anybody's code
 -- makes the game load; Gear Core.lua:418-425), so nobody hears it while nobody needs it, and an
 -- item nobody waits for costs one table lookup. From Fishing's pattern (Core.lua:2462-2474,
 -- events.Names: the event only while the trainer box waits for a name), replacing the always-on
--- listeners of Recipes (Core.lua:426 ns.Waiting, Shop.lua:2829-2838) and Gear (Core.lua:427).
+-- listeners of Recipes (Core.lua:426 ns.Waiting, Shop.lua:2829-2838) and Gear (Core.lua:427,
+-- Window.lua's parked rows, Market.lua's rows without a link).
 --
 -- Shared (MINOR 1): one global, _G.GloweyItems; the copy with the highest MINOR provides the code
 -- (lib.impl), called at the time of each call and each event. The waits are lib.state.waits.
@@ -77,6 +84,11 @@ lib.impl = (function()
 		if itemID and C and type(C.RequestLoadItemDataByID) == "function" then pcall(C.RequestLoadItemDataByID, itemID) end
 	end
 
+	-- DOC ItemDocumentation.lua: GET_ITEM_INFO_RECEIVED (itemID, success) and ITEM_DATA_LOAD_RESULT
+	-- (itemID, success), the answer to RequestLoadItemDataByID.
+	local EVENTS = { "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT" }
+	I.EVENTS = EVENTS
+
 	local function Listen(on)
 		local f = S.frame
 		if on and not f then
@@ -87,10 +99,10 @@ lib.impl = (function()
 		if not f then return end
 		if on and not S.listening then
 			S.listening = true
-			f:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+			for _, e in ipairs(EVENTS) do pcall(f.RegisterEvent, f, e) end
 		elseif not on and S.listening then
 			S.listening = false
-			f:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
+			for _, e in ipairs(EVENTS) do pcall(f.UnregisterEvent, f, e) end
 		end
 	end
 	I.Listen = Listen
@@ -102,7 +114,21 @@ lib.impl = (function()
 		Listen(n > 0)
 	end
 
-	function I.Want(itemID, owner, fn)
+	function I.Wait(itemID, owner, fn)
+		itemID = ID(itemID)
+		if not itemID or owner == nil or type(fn) ~= "function" then return false end
+		local w = S.waits[itemID]
+		if not w then
+			w = {}
+			S.waits[itemID] = w
+			S.count = S.count + 1
+		end
+		w[owner] = fn
+		Listen(true)
+		return true
+	end
+
+	function I.Want(itemID, owner, fn, noRequest)
 		itemID = ID(itemID)
 		if not itemID or owner == nil then return false end
 		if I.Cached(itemID) then return true end
@@ -112,17 +138,8 @@ lib.impl = (function()
 			local ok, yes = pcall(C.DoesItemExistByID, itemID)
 			if ok and yes == false then return false end
 		end
-		if type(fn) == "function" then
-			local w = S.waits[itemID]
-			if not w then
-				w = {}
-				S.waits[itemID] = w
-				S.count = S.count + 1
-			end
-			w[owner] = fn
-			Listen(true)
-		end
-		I.Request(itemID)
+		if type(fn) == "function" then I.Wait(itemID, owner, fn) end
+		if not noRequest then I.Request(itemID) end
 		return false
 	end
 
@@ -152,8 +169,10 @@ lib.impl = (function()
 		return next(w) ~= nil
 	end
 
+	-- Either event ends the item's wait: the first to come (a load sends both) calls every fn once,
+	-- with success false when it says the data isn't coming; the other finds nobody.
 	function I.OnEvent(event, itemID, success)
-		if event ~= "GET_ITEM_INFO_RECEIVED" then return end
+		if event ~= "GET_ITEM_INFO_RECEIVED" and event ~= "ITEM_DATA_LOAD_RESULT" then return end
 		-- (One lookup for an item nobody waits for: the rest of an Auction House's flood.)
 		if Secret(itemID) then return end
 		local w = S.waits[itemID]

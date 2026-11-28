@@ -10,7 +10,8 @@
 --        owner: the plugin ("DaylightFishing"); key: a name for the setting, one per owner
 --        ("other.afterFight"); get() reads it; set(value) writes it (false back, or an
 --        error, means it wasn't written); off: the value that means "off" (default false).
---        get may instead be a spec { get, set, off, ready } (Handover.Field / CVar / Dui make one).
+--        get may instead be a spec { get, set, off, ready, restore } (Handover.Field / CVar / Dui
+--        make one).
 --        The first take keeps the value it had (nil: unset, its default) in the owner's saved table,
 --        and only once the write went through. A value already off is not taken (the player's own,
 --        or the addon's part switched off: nothing of it is ours to give back). A setting taken
@@ -19,7 +20,9 @@
 --        exactly (nil: back to unset), and the record dropped only when that write went through
 --        (else it stays, and the next Give, at the next login say, tries again: Daylight UI says no
 --        while its module is off). One the player changed since (neither off nor the kept value) is
---        left as they set it, and the record dropped.
+--        left as they set it, and the record dropped. With restore = "always" on the spec the kept
+--        value is written back whatever the setting is now (it isn't read): for a number or a text
+--        whose every value is the other side's (Addon Skins' hand-overs, OneForAll's chat fade).
 --   ns.Handover.GiveAll(owner)    -> how many are still held after giving everything back
 --   ns.Handover.Pending(owner)    -> how many are held, and their keys (sorted): for a Revert button
 --   ns.Handover.Taken(owner, key) -> whether held, and the kept value
@@ -216,12 +219,14 @@ lib.impl = (function()
 		end
 		local def = Defs(owner)[key]
 		if not def or not Ready(def) then return false end
-		local ok, cur = Read(def)
-		local offv = Off(def)
-		if ok and cur ~= nil and cur ~= offv and cur ~= rec.v then
-			-- (The player set it themselves since: theirs stands.)
-			store.took[key] = nil
-			return true
+		if def.restore ~= "always" then
+			local ok, cur = Read(def)
+			local offv = Off(def)
+			if ok and cur ~= nil and cur ~= offv and cur ~= rec.v then
+				-- (The player set it themselves since: theirs stands.)
+				store.took[key] = nil
+				return true
+			end
 		end
 		if Write(owner, def, rec.v) then
 			store.took[key] = nil

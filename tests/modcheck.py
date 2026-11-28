@@ -416,6 +416,87 @@ eq(select("#", I.Info(41)), 0, "Info guarded")
     return s
 
 
+@case
+def Items_load_result_and_no_request():
+    s = State()
+    s.load("Items.lua")
+    s.run(r"""
+CACHED, ASKED, GOT = {}, {}, {}
+C_Item.IsItemDataCachedByID = function(id) return CACHED[id] == true end
+C_Item.RequestLoadItemDataByID = function(id) ASKED[#ASKED + 1] = id end
+C_Item.DoesItemExistByID = function(id) return id ~= 404 end
+local I = NS_TestAddon.Items
+local function heard() return Registered("GET_ITEM_INFO_RECEIVED"), Registered("ITEM_DATA_LOAD_RESULT") end
+local a, b = heard()
+ok(a == 0 and b == 0, "neither event heard at load")
+-- ITEM_DATA_LOAD_RESULT, heard only while something waits.
+I.Want(5, "a", function(id, ok) GOT[#GOT + 1] = "a" .. id .. tostring(ok) end)
+a, b = heard()
+ok(a == 1 and b == 1, "both heard while waiting")
+-- A failed load: fn(id, false) once, the wait dropped.
+Fire("ITEM_DATA_LOAD_RESULT", 5, false)
+eq(table.concat(GOT, ","), "a5false", "a failed load: false")
+eq(I.Waiting(5), false, "and the wait dropped")
+Fire("GET_ITEM_INFO_RECEIVED", 5, true)
+Fire("ITEM_DATA_LOAD_RESULT", 5, false)
+eq(#GOT, 1, "called once only")
+a, b = heard()
+ok(a == 0 and b == 0, "nothing waits: neither heard")
+-- A load that went through: true, and the GET_ITEM_INFO_RECEIVED after it finds nobody.
+GOT = {}
+I.Want(6, "a", function(id, ok) GOT[#GOT + 1] = "a" .. id .. tostring(ok) end)
+I.Want(6, "b", function(id, ok) GOT[#GOT + 1] = "b" .. id .. tostring(ok) end)
+Fire("ITEM_DATA_LOAD_RESULT", 6, true)
+Fire("GET_ITEM_INFO_RECEIVED", 6, true)
+table.sort(GOT)
+eq(table.concat(GOT, ","), "a6true,b6true", "each owner once")
+-- A secret item ID: nobody.
+issecretvalue = function(v) return v == "s" end
+I.Want(7, "a", function() GOT[#GOT + 1] = "secret" end)
+Fire("ITEM_DATA_LOAD_RESULT", "s", false)
+eq(I.Waiting(7), true, "a secret ID touches no wait")
+issecretvalue = nil
+I.Drop("a")
+-- noRequest: waits without asking the game.
+ASKED = {}
+eq(I.Want(8, "r", function(id, ok) GOT[#GOT + 1] = "r" .. id end, true), false, "noRequest: a wait")
+eq(#ASKED, 0, "nothing asked of the game")
+eq(I.Waiting(8, "r"), true, "waiting")
+Fire("GET_ITEM_INFO_RECEIVED", 8, true)
+eq(GOT[#GOT], "r8", "heard")
+CACHED[9] = true
+eq(I.Want(9, "r", function() end, true), true, "noRequest, cached: true at once")
+eq(I.Waiting(9), false, "no wait")
+eq(I.Want(404, "r", function() end, true), false, "noRequest, no such item")
+eq(I.Waiting(404), false, "not waited for")
+eq(#ASKED, 0, "still nothing asked")
+I.Want(10, "r", function() end)
+eq(ASKED[1], 10, "without noRequest the game is asked")
+I.Drop("r")
+-- Wait: whatever the cache says, nothing asked.
+ASKED = {}
+CACHED[11] = true
+eq(I.Wait(11, "w", function(id, ok) GOT[#GOT + 1] = "w" .. id .. tostring(ok) end), true, "Wait on a cached item")
+eq(I.Waiting(11, "w"), true, "waits")
+eq(#ASKED, 0, "nothing asked")
+a, b = heard()
+ok(a == 1 and b == 1, "heard while it waits")
+I.Wait(11, "w", function(id, ok) GOT[#GOT + 1] = "W" .. id .. tostring(ok) end)
+Fire("ITEM_DATA_LOAD_RESULT", 11, false)
+eq(GOT[#GOT], "W11false", "the newer fn, once, false")
+eq(I.Waiting(11), false, "dropped")
+eq(I.Wait(404, "w", function() end), true, "Wait doesn't ask whether it exists")
+eq(I.Wait(nil, "w", function() end), false, "bad id")
+eq(I.Wait(12, nil, function() end), false, "no owner")
+eq(I.Wait(12, "w", nil), false, "no fn")
+I.Drop("w")
+a, b = heard()
+ok(a == 0 and b == 0, "all let go")
+eq(GloweyItems.state.count, 0, "count")
+""")
+    return s
+
+
 # ---------------------------------------------------------------------------------------------
 # Settings
 # ---------------------------------------------------------------------------------------------
@@ -831,6 +912,57 @@ issecretvalue = function(v) return v == "secret" end
 OTHER.sec = "secret"
 eq(H.Take("TestAddon", "sec", get("sec"), set("sec")), false, "secret: not taken")
 issecretvalue = nil
+""")
+    return s
+
+
+@case
+def Handover_restore_always():
+    s = State()
+    s.load("Handover.lua")
+    s.run(r"""
+local H = NS_TestAddon.Handover
+TestAddonDB = {}
+OTHER = { fade = 30, word = "left", plain = 30 }
+local READS = 0
+local function spec(k, restore) return { get = function() READS = READS + 1 return OTHER[k] end,
+	set = function(v) OTHER[k] = v return true end, off = 0, restore = restore } end
+eq(H.Take("TestAddon", "fade", spec("fade", "always")), true, "taken")
+eq(OTHER.fade, 0, "off")
+OTHER.fade = 45   -- (neither off nor the kept value)
+READS = 0
+eq(H.Give("TestAddon", "fade"), true, "Give")
+eq(OTHER.fade, 30, "restore = always: the kept value written back over 45")
+eq(READS, 0, "the setting isn't read")
+eq((H.Pending("TestAddon")), 0, "record dropped")
+-- Without it the player's value stands.
+H.Take("TestAddon", "plain", spec("plain"))
+OTHER.plain = 45
+H.Give("TestAddon", "plain")
+eq(OTHER.plain, 45, "default: theirs stands")
+-- A text, put back on as itself or still off: back either way.
+H.Take("TestAddon", "word", { get = function() return OTHER.word end, set = function(v) OTHER.word = v return true end,
+	off = "none", restore = "always" })
+eq(OTHER.word, "none", "text off")
+eq(H.Give("TestAddon", "word"), true, "Give from off")
+eq(OTHER.word, "left", "back")
+-- A refused write is still kept for later.
+OTHER.r = 5
+local say = true
+H.Take("TestAddon", "r", { get = function() return OTHER.r end, set = function(v) if not say then return false end OTHER.r = v return true end,
+	off = 0, restore = "always" })
+OTHER.r = 9
+say = false
+eq(H.Give("TestAddon", "r"), false, "refused: kept")
+say = true
+eq(H.Give("TestAddon", "r"), true, "then")
+eq(OTHER.r, 5, "back over 9")
+-- An adopted record, given back through a spec defined later.
+H.Adopt("TestAddon", "Pack/x", 7)
+OTHER.x = 3
+H.Define("TestAddon", "Pack/x", { get = function() return OTHER.x end, set = function(v) OTHER.x = v end, off = 0, restore = "always" })
+eq(H.Give("TestAddon", "Pack/x"), true, "adopted, given (a set returning nothing counts as written)")
+eq(OTHER.x, 7, "back")
 """)
     return s
 
