@@ -14,7 +14,8 @@
 -- registered by name as its copy loads (_G.GloweyErrorTag.state.addons). The copy with the highest
 -- MINOR provides the code (lib.impl), called at the time of each error. Older plugin releases
 -- carry their own unshared copy: it keeps its own callback and tags only its own addon, so an
--- error is never tagged twice for one addon.
+-- error is never tagged twice for one addon. An error thrown in the library's own code (a path
+-- through Libs/GloweyLib/) also gets "[GloweyLib <module>]".
 -- luacheck: read globals EventRegistry C_AddOns BugGrabber
 
 local ADDON = ...
@@ -64,6 +65,14 @@ lib.impl = (function()
 		for _, rec in ipairs(S.addons) do
 			if not out:find(rec.tag, 1, true) and (Mentions(rec, err.message) or Mentions(rec, stack)) then
 				out = (out ~= "" and out .. "\n" or "") .. rec.tag
+			end
+		end
+		-- (An error thrown inside the library a plugin embeds also names the module: "[GloweyLib Host]",
+		-- after the plugin's own tag. Which plugin's copy ran is the plugin tag's job.)
+		for _, text in ipairs({ err.message, stack }) do
+			for module in text:gmatch("[/\\]Libs[/\\]GloweyLib[/\\]([%w_]+)%.lua") do
+				local tag = "[GloweyLib " .. module .. "]"
+				if not out:find(tag, 1, true) then out = (out ~= "" and out .. "\n" or "") .. tag end
 			end
 		end
 		if out ~= stack then err.stack = out end
