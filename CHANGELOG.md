@@ -21,3 +21,4 @@ plugins pin in their .pkgmeta.
 - Hub: only plugins that joined count; a lone plugin keeps its own section.
 - ErrorTag: errors in the library's own files also get "[GloweyLib <module>]".
 - TipFallback: an error part way through a tooltip resets the running code's state.
+- tests/: the same-MINOR, Hub and mixed-install checks (README, Checks).

@@ -73,3 +73,23 @@ through `lib.impl` at the time of the call, so the newest copy serves every plug
     python -I ~/tools/compile51.py E:\daylight\GloweyLib
     ~/tools/luacheck/luacheck.exe -q .
     python -I E:\daylight\standalone-harness\run_all.py E:\daylight\<Plugin> [...]
+    python -I tests/run.py
+
+`tests/` (left out of the package) holds the checks across plugins and versions. They need the
+plugin repos beside this one (`E:\daylight\<Plugin>`, each with its `Libs\GloweyLib` junction) and
+the standalone harness (`E:\daylight\standalone-harness`); `GLOWEY_ROOT` and `GLOWEY_HARNESS` point
+elsewhere. Released copies are read straight from the plugin repos with `git show <tag>:<file>`.
+
+- `tests/minors.py`: the MINOR rule. Every copy of a shared module with a MINOR, in every release
+  tag of every plugin, the plugins' working copies and this repo, grouped by module and MINOR: one
+  group, one content (line endings aside). Run it before raising or reusing a MINOR.
+- `tests/hubcheck.py`: Hub.lua on a fake Daylight UI, beside the released MINOR 1 copies, in
+  several load orders: one "Glowey's" entry in member order, a lone plugin unfolded, a late joiner
+  folding nothing, a `.toc`-marked newcomer last.
+- `tests/mixcheck.py`: all five plugins in one Lua state on the harness's fake game, each from its
+  working copy or a release (`python -I tests/mixcheck.py DaylightFishing@v1.10.1 GloweyGear ...`;
+  `@latest` works too). With no arguments: all working copies, each plugin's latest release among
+  the others (loaded first and last), then all latest releases. Checks one listener where copies
+  share one, each version heard and answered once, each error tagged once (and GloweyLib's own with
+  its module), the newest MINOR installed, every guide hearing a fight.
+- `tests/run.py` runs all three.
