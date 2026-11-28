@@ -1,0 +1,15 @@
+package-as: GloweyLib
+
+# Kept in the repo, left out of the package. LICENSE ships with it. The plugins pull this repo in
+# as an external (Libs/GloweyLib), so this list is also what they leave out of their own zips
+# (GloweyLib.toc is the dev .toc only).
+ignore:
+  - README.md
+  - CHANGELOG.md
+  - .github
+  - tests
+  - .gitignore
+  - .gitattributes
+  - .pkgmeta
+  - .luacheckrc
+  - GloweyLib.toc

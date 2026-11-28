@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: GloweyLib (dev)
+## Notes: The shared code embedded in Glowey's plugins (Libs\GloweyLib). For development only: players never install GloweyLib on its own, and the plugins don't need it (each carries its own copy).
+## Author: Glowey
+## X-License: All Rights Reserved
+## Version: @project-version@
+
+# Host.lua is left out: its binding would register this folder as a plugin. Loaded as an addon,
+# the other modules install their code (newest MINOR wins) and register nothing for GloweyLib
+# itself (ErrorTag still tags errors from this folder).
+ErrorTag.lua
+Hub.lua
+Update.lua
+Guide.lua
+TipFallback.lua
