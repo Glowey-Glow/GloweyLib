@@ -9,7 +9,13 @@
 # the other modules install their code (newest MINOR wins) and register nothing for GloweyLib
 # itself (ErrorTag still tags errors from this folder).
 ErrorTag.lua
+Locale.lua
+Text.lua
 Hub.lua
 Update.lua
 Guide.lua
 TipFallback.lua
+Items.lua
+Settings.lua
+AH.lua
+Handover.lua

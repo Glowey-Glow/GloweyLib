@@ -1,0 +1,1100 @@
+"""The shared services, each worked on its own in a Lua 5.1 state on the standalone harness's fake
+game (wow.lua): Locale, Text, Items, Settings, AH and Handover. Each case runs in a fresh state:
+its module loaded from this repo as a plugin ("TestAddon") loads it, then its behavior checked.
+Then, for every module, two copies in one state (this one and a newer one made from it, MINOR + 1
+with a marker in its impl) in both load orders: the newest MINOR is installed whichever loads
+first, every plugin's binding reaches it, and the state the first copy made is kept. Last, loading
+all of them costs nothing: no frame, event, timer or OnUpdate at load, and the dev .toc's
+"GloweyLib" binds nothing.
+
+    python -I tests/modcheck.py            every case
+    python -I tests/modcheck.py Items AH   only the cases whose name starts with one of these
+"""
+import os
+import re
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import common as C  # noqa: E402
+
+# module file -> (global, binding name in ns)
+NEW = {
+    "Locale.lua": ("GloweyLocale", "Locale"),
+    "Text.lua": ("GloweyText", "Text"),
+    "Items.lua": ("GloweyItems", "Items"),
+    "Settings.lua": ("GloweySettings", "Settings"),
+    "AH.lua": ("GloweyAH", "AH"),
+    "Handover.lua": ("GloweyHandover", "Handover"),
+}
+
+PRELUDE = r"""
+FAILS = {}
+function ok(cond, msg) if not cond then FAILS[#FAILS + 1] = tostring(msg) end end
+local function show(v) return (tostring(v):gsub("[\128-\255]", function(c) return ("\\x%02X"):format(c:byte()) end)) end
+function eq(a, b, msg) if a ~= b then FAILS[#FAILS + 1] = tostring(msg) .. ": got " .. show(a) .. ", want " .. show(b) end end
+EVENTS_T = nil
+do local i = 1 while true do local k, v = debug.getupvalue(Fire, i) if not k then break end if k == "EVENTS" then EVENTS_T = v end i = i + 1 end end
+function Registered(event) local n = 0 for _ in pairs(EVENTS_T[event] or {}) do n = n + 1 end return n end
+"""
+
+
+def lib_src(name):
+    with open(os.path.join(C.LIB, name), encoding="utf-8-sig") as f:
+        return f.read()
+
+
+def newer(src, marker="new"):
+    """The same module one MINOR up, its impl carrying I.Marker() -> marker."""
+    m = re.search(r"^local MINOR = (\d+)", src, re.M)
+    src = src[:m.start()] + "local MINOR = %d" % (int(m.group(1)) + 1) + src[m.end():]
+    tail = "\n\treturn I\nend)()"
+    assert src.count(tail) == 1, "impl tail not found once"
+    return src.replace(tail, "\n\tI.Marker = function() return %r end%s" % (marker, tail))
+
+
+class State:
+    def __init__(self):
+        self.L, self.comp = C.lua()
+        self.L.execute(PRELUDE)
+        self.g = self.L.globals()
+        self.nss = {}
+
+    def ns(self, addon):
+        if addon not in self.nss:
+            self.nss[addon] = self.L.eval("{}")
+            self.g["NS_" + addon] = self.nss[addon]
+        return self.nss[addon]
+
+    def load(self, name, addon="TestAddon", src=None):
+        fn = self.comp(src if src is not None else lib_src(name), "@" + addon + "/Libs/GloweyLib/" + name)
+        fn(addon, self.ns(addon))
+
+    def run(self, code):
+        self.L.execute(code)
+
+    def fails(self):
+        F = self.g.FAILS
+        out = [F[i] for i in range(1, len(F) + 1)]
+        E = self.g.ERRORS
+        out += ["Lua error: " + E[i][:300] for i in range(1, len(E) + 1)]
+        return out
+
+
+CASES = []
+
+
+def case(fn):
+    CASES.append(fn)
+    return fn
+
+
+# ---------------------------------------------------------------------------------------------
+# Locale
+# ---------------------------------------------------------------------------------------------
+@case
+def Locale_english():
+    s = State()
+    s.load("Locale.lua")
+    s.run(r"""
+local ns = NS_TestAddon
+local L = ns.Locale.New("TestAddon", ns, { Armor = "STAT_ARMOR" })
+eq(L, ns.L, "New returns ns.L")
+eq(ns.LOCALE, "enUS", "LOCALE on an English game")
+eq(L["Size"], "Size", "a miss gives the key")
+eq(rawget(L, "Size"), nil, "nothing written on a miss")
+STAT_ARMOR = "Rüstung"
+eq(L["Armor"], "Armor", "an English game keeps ours")
+eq(ns.Plural(1, "%d cat", "%d cats"), "1 cat", "one")
+eq(ns.Plural(0, "%d cat", "%d cats"), "0 cats", "zero")
+eq(ns.Plural(2, "%d cat", "%d cats"), "2 cats", "many")
+eq(ns.GameText("STAT_ARMOR", "ours"), "ours", "GameText on an English game")
+INVTYPE_HEAD = "Head"
+""")
+    return s
+
+
+@case
+def Locale_russian():
+    s = State()
+    s.load("Locale.lua")
+    s.run(r"""
+GetLocale = function() return "ruRU" end
+STAT_ARMOR = "Броня"
+LOCALIZED_CLASS_NAMES_MALE = { MAGE = "Маг" }
+local ns = NS_TestAddon
+local L = ns.Locale.New("TestAddon", ns, { Armor = "STAT_ARMOR", Missing = "NO_SUCH_GLOBAL" })
+eq(ns.LOCALE, "ruRU", "LOCALE")
+eq(L["Armor"], "Броня", "the game's word stands in")
+L["Armor"] = "theirs"
+eq(L["Armor"], "Броня", "a file's line for a GAME key loses to the game's")
+L["Missing"] = "Нет"
+eq(L["Missing"], "Нет", "no global: the file's line")
+eq(ns.GameText("STAT_ARMOR", "ours"), "Броня", "GameText on a Russian game")
+L["%s (%s)"] = "%s (%s)"
+eq(ns.GameTagged("Arcane (Mage)", 1459, "MAGE"), "Spell1459 (Маг)", "GameTagged")
+local function P(n) return ns.Plural(n, "%d one", "%d many", "%d few") end
+eq(P(1), "1 one", "ru 1") eq(P(21), "21 one", "ru 21") eq(P(11), "11 many", "ru 11")
+eq(P(2), "2 few", "ru 2") eq(P(24), "24 few", "ru 24") eq(P(12), "12 many", "ru 12")
+eq(P(5), "5 many", "ru 5") eq(P(-3), "-3 few", "ru -3")
+eq(ns.Plural(3, "%d one", "%d many"), "3 many", "ru few missing: many")
+""")
+    return s
+
+
+@case
+def Locale_rules():
+    s = State()
+    s.load("Locale.lua")
+    s.run(r"""
+local function make(client, opts, setup)
+	GetLocale = function() return client end
+	if setup then setup() end
+	local ns = {}
+	NS_TestAddon.Locale.New("TestAddon", ns, {}, opts)
+	return ns
+end
+local fr = make("frFR")
+eq(fr.Plural(0, "%d one", "%d many"), "0 one", "fr 0") eq(fr.Plural(2, "%d one", "%d many"), "2 many", "fr 2")
+local ko = make("koKR")
+eq(ko.Plural(1, "%d one", "%d many"), "1 many", "ko single form")
+local tw = make("zhTW")
+eq(tw.Plural(1, "%d one", "%d many"), "1 many", "zhTW single form")
+local gb = make("enGB")
+eq(gb.LOCALE, "enUS", "enGB folds to enUS")
+local mx = make("esMX")
+eq(mx.LOCALE, "esES", "esMX folds to esES")
+-- Picked on Glowey's Plugins' General page: own settings, then the shared Host state if newer.
+local own = make("enUS", nil, function() TestAddonSettings = { general = { language = "deDE" }, generalAt = 5 } end)
+eq(own.LOCALE, "deDE", "own <Addon>Settings pick")
+local host = make("enUS", nil, function() GloweyHost = { state = { general = { language = "frFR" }, generalAt = 10 } } end)
+eq(host.LOCALE, "frFR", "Host's newer pick wins")
+GloweyHost = { state = { general = { language = "ruRU" }, generalAt = 1 } }
+local older = make("enUS")
+eq(older.LOCALE, "deDE", "Host's older pick loses to the plugin's own")
+GloweyHost, TestAddonSettings = nil, nil
+local bad = make("enUS", nil, function() TestAddonSettings = { general = { language = "xxXX" } } end)
+eq(bad.LOCALE, "enUS", "a language without files: the game's")
+TestAddonSettings = nil
+-- Daylight UI's pick wins over Host's.
+local dui = make("enUS", nil, function()
+	DaylightUI = { API = { major = 1 }, LOCALE = "esMX", CLIENT_LOCALE = "enUS" }
+	GloweyHost = { state = { general = { language = "frFR" }, generalAt = 99 } }
+end)
+eq(dui.LOCALE, "esES", "Daylight UI's pick (folded)")
+local saved = make("enUS", nil, function()
+	DaylightUI = { API = { major = 1 }, LOCALE = "enUS", CLIENT_LOCALE = "enUS" }
+	DaylightUIDB = { language = "koKR" }
+end)
+eq(saved.LOCALE, "koKR", "Daylight UI's saved pick, not on yet")
+DaylightUI, DaylightUIDB, GloweyHost = nil, nil, nil
+-- Picked in another language than the game's: the game's words don't stand in.
+STAT_ARMOR = "Броня"
+GetLocale = function() return "ruRU" end
+TestAddonSettings = { general = { language = "deDE" } }
+local ns = {}
+NS_TestAddon.Locale.New("TestAddon", ns, { Armor = "STAT_ARMOR" })
+eq(ns.LOCALE, "deDE", "picked German on a Russian game")
+eq(ns.L["Armor"], "Armor", "the game's Russian doesn't stand in for German")
+TestAddonSettings = nil
+-- opts.daylight: Daylight UI's own lines before the English key.
+GetLocale = function() return "deDE" end
+DaylightUI = { API = { major = 1 }, LOCALE = "deDE", CLIENT_LOCALE = "deDE",
+	L = setmetatable({ Font = "Schrift" }, { __index = function(_, k) return k end }) }
+local sk = make("deDE", { daylight = true })
+eq(sk.L["Font"], "Schrift", "Daylight UI's line")
+eq(sk.L["Nope"], "Nope", "no line anywhere: the key")
+rawset(sk.L, "Font", "Mine")
+eq(sk.L["Font"], "Mine", "the plugin's own line first")
+DaylightUI = nil
+-- opts.gameText = "always"
+INVTYPE_HEAD = "Head"
+local gear = make("enUS", { gameText = "always" })
+eq(gear.GameText("INVTYPE_HEAD", "ours"), "Head", "GameText always")
+eq(gear.GameText("NO_SUCH", "ours"), "ours", "GameText without the global")
+-- opts.plural = "pick" / "key"
+local pick = make("ruRU", { plural = "pick" })
+eq(pick.Plural(3, "one", "many", "few"), "few", "pick few")
+eq(pick.Plural(3, "one", "many"), "many", "pick few missing")
+eq(pick.Plural(1, "one", "many"), "one", "pick one")
+local key = make("ruRU", { plural = "key" })
+key.L["%d recipe"] = "R1"
+key.L["%d recipes"] = "R5"
+key.L["%d recipes|few"] = "R2"
+eq(key.Plural(1, "%d recipe", "%d recipes"), "R1", "key one")
+eq(key.Plural(2, "%d recipe", "%d recipes"), "R2", "key few from <many>|few")
+eq(key.Plural(5, "%d recipe", "%d recipes"), "R5", "key many")
+local key2 = make("ruRU", { plural = "key" })
+eq(key2.Plural(2, "%d a", "%d b"), "%d b", "key few missing: many")
+local keyen = make("enUS", { plural = "key" })
+eq(keyen.Plural(1, "%d a", "%d b"), "%d a", "key English one")
+""")
+    return s
+
+
+# ---------------------------------------------------------------------------------------------
+# Text
+# ---------------------------------------------------------------------------------------------
+@case
+def Text_letters():
+    s = State()
+    s.load("Text.lua")
+    s.run(r"""
+local T = NS_TestAddon.Text
+eq(T.CharCount("Élise"), 5, "CharCount")
+eq(T.CharCount("Привет"), 6, "CharCount Cyrillic")
+eq(T.CharCount(nil), 0, "CharCount nil")
+eq(T.FirstChar("Élise"), "É", "FirstChar")
+eq(T.CutBytes("Élise", 1), "", "CutBytes never half a letter")
+eq(T.CutBytes("Élise", 3), "Él", "CutBytes")
+eq(T.CutBytes("abc", 10), "abc", "CutBytes short")
+eq(T.Fold("ÉLISE"), "élise", "Fold Latin-1")
+eq(T.Fold("ПРИВЕТ Ёж"), "привет ёж", "Fold Cyrillic")
+eq(T.Fold("ŁÓDŹ"), "łódź", "Fold Latin Extended-A")
+eq(T.Fold("ABC"), "abc", "Fold A to Z")
+eq(T.Fold(nil), nil, "Fold non-string")
+eq(T.UpperFirst("élise"), "Élise", "UpperFirst")
+eq(T.UpperFirst("ёж"), "Ёж", "UpperFirst Cyrillic")
+eq(T.UpperFirst("abc"), "Abc", "UpperFirst ASCII")
+local fs = CreateFrame("Frame"):CreateFontString()
+fs:SetText("abc")
+eq(T.Width(fs), 21, "Width")
+issecretvalue = function(v) return type(v) == "number" end
+eq(T.Width(fs), nil, "a secret width")
+eq(T.Money(500), "", "a secret amount")
+issecretvalue = nil
+eq(T.Width(nil), nil, "Width nil")
+""")
+    return s
+
+
+@case
+def Text_money_who():
+    s = State()
+    s.load("Text.lua")
+    s.run(r"""
+local T = NS_TestAddon.Text
+eq(T.Money(10203), "1g 2s 3c", "Money fallback")
+eq(T.Money(-500, true), "-5s 0c", "Money signed loss")
+eq(T.Money(-500), "0c", "Money unsigned loss: 0")
+eq(T.Money(nil), "0c", "Money nil")
+GetMoneyString = function(c, sep) return "GMS" .. c end
+eq(T.Money(7), "GMS7", "the game's GetMoneyString")
+DaylightUI = { MoneyString = function(c) return "DUI" .. c end }
+eq(T.Money(7), "DUI7", "Daylight UI's MoneyString first")
+eq(T.Money(-7, true), "-DUI7", "signed through Daylight UI")
+DaylightUI = { MoneyString = function() error("boom") end }
+eq(T.Money(7), "GMS7", "a failing MoneyString falls back")
+DaylightUI, GetMoneyString = nil, nil
+eq(T.Guid(), "Player-1-00000001", "Guid")
+-- CharKey: a new character with no realm name takes a copy of its only old record.
+local records = { ["Tester-Old Realm"] = { x = 1, t = { y = 2 } } }
+local owners = {}
+local key = T.CharKey(records, owners)
+eq(key, "Tester-", "CharKey's key without a realm")
+eq(owners["Player-1-00000001"], "Tester-", "the GUID owns it")
+eq(records["Tester-"].x, 1, "the old record copied")
+ok(records["Tester-"].t ~= records["Tester-Old Realm"].t, "a deep copy")
+ok(records["Tester-Old Realm"] ~= nil, "the old record kept")
+eq(T.CharKey(records, owners), "Tester-", "the same key again")
+-- Another character holds "Tester-": this one is kept by its GUID.
+local r2, o2 = { ["Tester-"] = { z = 1 } }, { ["Player-2-0002"] = "Tester-" }
+local k2 = T.CharKey(r2, o2)
+eq(k2, "Player-1-00000001", "a shared name: kept by GUID")
+eq(r2[k2].z, 1, "takes a copy of the record it shared")
+-- A "Name-<realm>" record another GUID holds is not taken; two to choose from: none.
+local r3, o3 = { ["Tester-A"] = { a = 1 } }, { ["Player-9-0009"] = "Tester-A" }
+local k3 = T.CharKey(r3, o3)
+eq(r3[k3].a, nil, "another character's record not copied")
+local r4 = { ["Tester-A"] = { a = 1 }, ["Tester-B"] = { b = 1 } }
+local k4 = T.CharKey(r4, {})
+eq(next(r4[k4]), nil, "two to choose from: none copied")
+-- Daylight UI's own key for this character first.
+DaylightUI = { DB = { ShortKey = function() return "Tester-B" end } }
+local r5 = { ["Tester-A"] = { a = 1 }, ["Tester-B"] = { b = 1 } }
+local k5 = T.CharKey(r5, {})
+eq(r5[k5].b, 1, "DB.ShortKey's record")
+DaylightUI = nil
+GetRealmName = function() return "Realm" end
+local r6 = {}
+eq(T.CharKey(r6, {}), "Tester-Realm", "a realm name: Name-Realm")
+GetRealmName = function() return "" end
+UnitGUID = function() return nil end
+eq(T.CharKey({}, {}), nil, "no GUID yet: nil")
+eq(T.Guid(), nil, "Guid nil")
+""")
+    return s
+
+
+# ---------------------------------------------------------------------------------------------
+# Items
+# ---------------------------------------------------------------------------------------------
+@case
+def Items_waits():
+    s = State()
+    s.load("Items.lua")
+    s.run(r"""
+CACHED, ASKED, GOT = {}, {}, {}
+C_Item.IsItemDataCachedByID = function(id) return CACHED[id] == true end
+C_Item.RequestLoadItemDataByID = function(id) ASKED[#ASKED + 1] = id end
+C_Item.GetItemNameByID = function(id) return CACHED[id] and ("Item" .. id) or nil end
+C_Item.DoesItemExistByID = function(id) return id ~= 404 end
+local I = NS_TestAddon.Items
+eq(Registered("GET_ITEM_INFO_RECEIVED"), 0, "nobody hears the event at load")
+CACHED[1] = true
+eq(I.Want(1, "a", function() GOT[#GOT + 1] = "cached" end), true, "cached: true at once")
+eq(#GOT, 0, "fn not called for a cached item")
+eq(Registered("GET_ITEM_INFO_RECEIVED"), 0, "nothing waits yet")
+eq(I.Want(5, "a", function(id, ok) GOT[#GOT + 1] = "a" .. id .. tostring(ok) end), false, "a wait")
+eq(Registered("GET_ITEM_INFO_RECEIVED"), 1, "heard while waiting")
+I.Want(5, "b", function(id, ok) GOT[#GOT + 1] = "b" .. id .. tostring(ok) end)
+I.Want(5, "b", function(id, ok) GOT[#GOT + 1] = "B" .. id .. tostring(ok) end)
+I.Want(6, "a", function(id, ok) GOT[#GOT + 1] = "a" .. id .. tostring(ok) end)
+eq(ASKED[1], 5, "the load asked for")
+eq(Registered("GET_ITEM_INFO_RECEIVED"), 1, "one frame")
+ok(I.Waiting(5) and I.Waiting(5, "b") and not I.Waiting(5, "c"), "Waiting")
+Fire("GET_ITEM_INFO_RECEIVED", 7, true)
+eq(#GOT, 0, "another item: nobody called")
+Fire("GET_ITEM_INFO_RECEIVED", 5, true)
+table.sort(GOT)
+eq(table.concat(GOT, ","), "B5true,a5true", "both owners once, the newer fn for b")
+eq(I.Waiting(5), false, "5 let go")
+eq(Registered("GET_ITEM_INFO_RECEIVED"), 1, "6 still waits")
+Fire("GET_ITEM_INFO_RECEIVED", 5, true)
+eq(#GOT, 2, "a second event for 5: nobody")
+I.Drop("a")
+eq(Registered("GET_ITEM_INFO_RECEIVED"), 0, "Drop: nothing waits, nothing heard")
+eq(GloweyItems.state.count, 0, "count")
+-- A wait from inside a wait's fn is heard.
+GOT = {}
+I.Want(8, "x", function() I.Want(9, "x", function(id) GOT[#GOT + 1] = id end) end)
+Fire("GET_ITEM_INFO_RECEIVED", 8, true)
+eq(Registered("GET_ITEM_INFO_RECEIVED"), 1, "waiting again inside fn")
+Fire("GET_ITEM_INFO_RECEIVED", 9, false)
+eq(GOT[1], 9, "the inner wait ran")
+eq(Registered("GET_ITEM_INFO_RECEIVED"), 0, "and let go")
+-- An fn that errors doesn't stop the others.
+local n = 0
+I.Want(10, "e", function() error("boom") end)
+I.Want(10, "f", function() n = n + 1 end)
+Fire("GET_ITEM_INFO_RECEIVED", 10, true)
+eq(n, 1, "the other fn ran")
+eq(#ERRORS, 1, "the error reported once")
+table.remove(ERRORS)
+-- A failed load: success false.
+local said
+I.Want(11, "g", function(_, ok) said = ok end)
+Fire("GET_ITEM_INFO_RECEIVED", 11, false)
+eq(said, false, "success false handed on")
+-- An item that doesn't exist: no wait.
+eq(I.Want(404, "h", function() end), false, "no such item")
+eq(I.Waiting(404), false, "not waited for")
+eq(Registered("GET_ITEM_INFO_RECEIVED"), 0, "nothing heard")
+-- Bad IDs.
+eq(I.Want(nil, "a", function() end), false, "nil id")
+eq(I.Want("12x", "a", function() end), false, "bad id")
+eq(I.Want(12, nil, function() end), false, "no owner")
+-- Drop one item of an owner.
+I.Want(20, "k", function() end) I.Want(21, "k", function() end)
+I.Drop("k", 20)
+ok(not I.Waiting(20) and I.Waiting(21), "Drop(owner, item)")
+I.Drop("k")
+-- Name and Info.
+CACHED[30] = true
+eq(I.Name(30, "?"), "Item30", "Name")
+local before = #ASKED
+eq(I.Name(31, "?"), "?", "Name fallback")
+eq(ASKED[#ASKED], 31, "Name asks the game to load it")
+eq(I.Waiting(31), false, "Name waits for nothing")
+C_Item.GetItemInfo = function(id) if id == 40 then return "Forty", "link", 3 end error("boom") end
+local a, b, c = I.Info(40)
+ok(a == "Forty" and b == "link" and c == 3, "Info's answers")
+eq(select("#", I.Info(41)), 0, "Info guarded")
+""")
+    return s
+
+
+# ---------------------------------------------------------------------------------------------
+# Settings
+# ---------------------------------------------------------------------------------------------
+SETTINGS_FAKE = r"""
+STORE, READS, HANDLERS = {}, 0, {}
+local function fire(ev, ...) for _, fn in ipairs(HANDLERS[ev] or {}) do fn(...) end end
+FireApi = fire
+local API = { major = 1 }
+function API.GetSetting(scope, path) READS = READS + 1 if scope ~= "TestAddon" then return nil end return STORE[path] end
+function API.For(name) return { On = function(ev, fn) HANDLERS[ev] = HANDLERS[ev] or {} table.insert(HANDLERS[ev], fn) end } end
+local DUI = { API = API }
+function DUI:Set(scope, path, v)
+	if SAY_NO then return false end
+	STORE[path] = v
+	fire("SettingChanged", scope, path, v)
+	return true
+end
+NS_TestAddon.API, NS_TestAddon.DUI = API, DUI
+"""
+
+
+@case
+def Settings_reader():
+    s = State()
+    s.ns("TestAddon")
+    s.run(SETTINGS_FAKE)
+    s.load("Settings.lua")
+    s.run(r"""
+local S = NS_TestAddon.Settings.New("TestAddon", { a = 1, nested = { b = 2 }, ["flat.c"] = 3, off = false })
+eq(#(HANDLERS.Login or {}), 1, "Login heard")
+eq(#(HANDLERS.SettingChanged or {}), 1, "SettingChanged heard")
+STORE.a = 5
+eq(S.Get("a"), 5, "the API's value")
+STORE.a = 6
+eq(S.Get("a"), 6, "not kept before login")
+FireApi("Login")
+STORE.a = 7
+eq(S.Get("a"), 7, "after login")
+STORE.a = 8
+local r = READS
+eq(S.Get("a"), 7, "kept")
+eq(READS, r, "kept: the API not asked")
+FireApi("SettingChanged", "Other", "a")
+eq(S.Get("a"), 7, "another addon's change: still kept")
+FireApi("SettingChanged", "TestAddon", "x")
+eq(S.Get("a"), 8, "our change: read again")
+eq(S.Get("nested.b"), 2, "a nested default")
+eq(S.Get("flat.c"), 3, "a flat default with a dot")
+eq(S.Get("off"), false, "a false default")
+eq(S.Get("none"), nil, "no default")
+STORE["nested.b"] = 9
+eq(S.Get("nested.b"), 9, "a default is never kept")
+local R = S.Reader("nested")
+eq(R("b"), 9, "Reader")
+STORE.off = false
+eq(S.Get("off"), false, "a false value")
+r = READS
+eq(S.Get("off"), false, "a false value kept")
+eq(READS, r, "false kept")
+eq(S.Set("a", 10), true, "Set")
+eq(S.Get("a"), 10, "Set then Get")
+SAY_NO = true
+eq(S.Set("a", 11), false, "Set refused")
+SAY_NO = nil
+STORE.a = 12
+S.Forget()
+eq(S.Get("a"), 12, "Forget")
+eq(NS_TestAddon.Settings.New("TestAddon"), S, "New again: the same reader")
+eq(S.Defaults.a, 1, "Defaults")
+-- Without an API: defaults; Set false.
+local ns2 = {}
+NS_TestAddon.Settings.Bind("Bare", ns2)
+local B = NS_TestAddon.Settings.New("Bare", { q = 4 })
+eq(B.Get("q"), 4, "no API: the default")
+eq(B.Set("q", 5), false, "no API: Set false")
+-- An API that errors.
+local ns3 = { API = { major = 1, GetSetting = function() error("boom") end } }
+local E = NS_TestAddon.Settings.New("Err", { q = 6 }, ns3)
+eq(E.Get("q"), 6, "an erroring API: the default")
+-- Logged in already at New: kept at once.
+LOGGED_IN = true
+local ns4 = { API = { major = 1, GetSetting = function() READS = READS + 1 return 1 end } }
+local K = NS_TestAddon.Settings.New("Late", {}, ns4)
+K.Get("x") r = READS K.Get("x")
+eq(READS, r, "logged in at New: kept")
+""")
+    return s
+
+
+@case
+def Settings_on_host():
+    # The real stand-in: Host.lua's API.For(addon).On and DUI:Set, without Daylight UI.
+    s = State()
+    s.load("Host.lua")
+    s.load("Settings.lua")
+    s.run(r"""
+local ns = NS_TestAddon
+local S = ns.Settings.New("TestAddon", { a = 1, b = true })
+pcall(function()
+	ns.DUI:RegisterPlugin("TestAddon", { title = "Test", short = "Test" })
+	ns.DUI:RegisterModule("TestAddon", { plugin = "TestAddon", label = "Test", defaults = { a = 1, b = true }, options = { pages = {} } })
+end)
+LOADED_ADDONS = { TestAddon = true }
+Fire("ADDON_LOADED", "TestAddon")
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+Fire("PLAYER_ENTERING_WORLD", true, false)
+RunTimers(5)
+eq(S.Get("a"), 1, "the default through Host")
+eq(S.Set("a", 7), true, "Set through Host's DUI:Set")
+eq(S.Get("a"), 7, "read back")
+ns.DUI:Set("TestAddon", "a", 9)
+eq(S.Get("a"), 9, "a write elsewhere: SettingChanged dropped the kept value")
+eq(S.Get("b"), true, "b")
+""")
+    return s
+
+
+# ---------------------------------------------------------------------------------------------
+# AH
+# ---------------------------------------------------------------------------------------------
+# The claim code Recipes (PriceSources.lua:342-365) and Gear (Sweep.lua:293-313) carry today,
+# word for word, to check that their releases and the shared one keep one list.
+LEGACY_CLAIM = r"""
+local function Claims()
+	local c = rawget(_G, "GloweyAHBusy")
+	if type(c) ~= "table" or type(c.owners) ~= "table" then
+		c = { owners = {}, set = false }
+		rawset(_G, "GloweyAHBusy", c)
+	end
+	return c
+end
+function LegacyClaim(owner, on)
+	local A = rawget(_G, "AuctionDB")
+	local c = Claims()
+	c.owners[owner] = on and true or nil
+	if type(A) ~= "table" or type(A.LastPrice) ~= "function" then return end
+	if next(c.owners) ~= nil then
+		if not A.ahBusy then
+			A.ahBusy = true
+			c.set = true
+		end
+	elseif c.set then
+		c.set = false
+		if A.ahBusy == true then A.ahBusy = nil end
+	end
+end
+"""
+
+
+@case
+def AH_claims():
+    s = State()
+    s.run(LEGACY_CLAIM)
+    s.load("AH.lua")
+    s.run(r"""
+local AH = NS_TestAddon.AH
+AuctionDB = { LastPrice = function() end }
+eq(AH.Busy(), false, "nobody")
+AH.Claim("GloweyGear", true)
+eq(AuctionDB.ahBusy, true, "the flag set")
+eq(GloweyAHBusy.set, true, "set by us")
+LegacyClaim("DaylightRecipes", true)
+AH.Claim("GloweyGear", false)
+eq(AuctionDB.ahBusy, true, "Recipes' release still holds it")
+eq(AH.Busy(), true, "Busy")
+eq(AH.Busy("DaylightRecipes"), false, "Busy, except the only one holding it")
+LegacyClaim("DaylightRecipes", false)
+eq(AuctionDB.ahBusy, nil, "the last one gone: cleared")
+-- The other way round: a release's claim, ours last out.
+LegacyClaim("GloweyGear", true)
+AH.Claim("DaylightRecipes:scan", true)
+LegacyClaim("GloweyGear", false)
+eq(AuctionDB.ahBusy, true, "ours still holds it")
+AH.Claim("DaylightRecipes:scan", false)
+eq(AuctionDB.ahBusy, nil, "cleared by the shared code")
+-- Another addon's flag: never cleared by us.
+AuctionDB.ahBusy = true
+eq(AH.Busy(), true, "another addon's flag is busy")
+AH.Claim("GloweyGear", true)
+AH.Claim("GloweyGear", false)
+eq(AuctionDB.ahBusy, true, "theirs kept")
+AuctionDB.ahBusy = nil
+-- Without AHDB: the list only.
+AuctionDB = nil
+AH.Claim("X", true)
+eq(AH.Busy(), true, "a claim without AHDB")
+eq(AH.Claims().owners.X, true, "Claims")
+AH.Claim("X", false)
+eq(AH.Busy(), false, "none")
+AH.Claim(nil, true)
+eq(next(AH.Claims().owners), nil, "a nil owner is no claim")
+""")
+    return s
+
+
+@case
+def AH_daylight():
+    s = State()
+    s.load("AH.lua")
+    s.run(r"""
+local AH = NS_TestAddon.AH
+eq(AH.Module(), nil, "no Daylight UI")
+eq(AH.HouseKey(), nil, "no key known")
+eq(AH.HouseKey("saved-key"), "saved-key", "the caller's saved key")
+-- The game's facts: region and rules.
+GetCurrentRegion = function() return 1 end
+RegionalUniqueNamesEnabled = function() return true end
+Enum.GameRule = { HardcoreRuleset = 1, PvPRuleset = 2, RPRuleset = 3 }
+RULES = { [2] = true }
+C_GameRules = { IsGameRuleActive = function(r) return RULES[r] == true end }
+eq(AH.Rules(), "US-PvP", "PvP")
+RULES = { [2] = true, [3] = true } eq(AH.Rules(), "US-RPvP", "RPvP")
+RULES = { [1] = true } eq(AH.Rules(), "US-Hardcore", "Hardcore")
+RULES = {} eq(AH.Rules(), "US-PvE", "PvE")
+eq(AH.HouseKey("saved"), "US-PvE", "the game's key before the saved one")
+RegionalUniqueNamesEnabled = function() return false end
+GetRealmName = function() return "Some Realm" end
+eq(AH.Rules(), "US-Some Realm", "trading realms: the realm")
+GetRealmName = function() return "" end
+eq(AH.Rules(), nil, "no realm name")
+RegionalUniqueNamesEnabled = function() return true end
+-- Daylight UI's module.
+CALLS = 0
+SETTING = true
+PENDING = nil
+MOD = { enabled = true, ns = {
+	Ruleset = { Key = function() return "US-RP" end },
+	Store = { Min = function() return 100 end, SeenAt = function() return 5 end },
+	Buy = { Pending = function() return PENDING end },
+} }
+DaylightUI = { GetModule = function(self, name) CALLS = CALLS + 1 if name == "AuctionHouse" then return MOD end end,
+	API = { GetSetting = function(scope, path) if scope == "AuctionHouse" and path == "enabled" then return SETTING end end } }
+eq(AH.Module(), MOD.ns, "Module")
+AH.Module() AH.Module()
+eq(CALLS, 1, "the module kept once found")
+eq(AH.Dui(), MOD.ns, "Dui while its window is in use")
+SETTING = false
+eq(AH.Dui(), nil, "the game's own window kept")
+SETTING = true
+local store, key = AH.Store()
+eq(store, MOD.ns.Store, "Store") eq(key, "US-RP", "Store's key")
+eq(AH.HouseKey(), "US-RP", "Daylight UI's key first")
+eq(AH.Buying(), false, "nothing bought")
+PENDING = "commodity"
+eq(AH.Buying(), true, "Daylight UI buying")
+PENDING = nil
+StaticPopup_Visible = function(w) return w == "BUYOUT_AUCTION" end
+eq(AH.Buying(), true, "the buyout question")
+StaticPopup_Visible = function() return nil end
+AuctionHouseFrame = { BuyDialog = { IsShown = function() return true end } }
+eq(AH.Buying(), true, "the game's buy dialog")
+AuctionHouseFrame = nil
+MOD.enabled = false
+eq(AH.Module(), nil, "module off")
+eq(AH.Store(), nil, "no store with the module off")
+MOD.enabled = true
+DaylightUI.ahMogul = true
+eq(AH.Dui(), nil, "Mogul owns the house: no Daylight UI house")
+eq(AH.Store(), nil, "no store under Mogul")
+local prices, owns = AH.Mogul()
+eq(prices, false, "no Mogul prices") eq(owns, true, "Mogul owns the house")
+DaylightMogul = { API = { Price = function() end } }
+eq((AH.Mogul()), true, "Mogul prices")
+-- Erroring internals: nil, no error.
+DaylightUI = { GetModule = function() error("boom") end }
+eq(AH.Module(), nil, "GetModule errors")
+DaylightUI = { GetModule = function() return { enabled = true, ns = { Ruleset = { Key = function() error("x") end } } } end }
+eq(AH.Store(), nil, "Key errors")
+eq(AH.HouseKey(), "US-PvE", "Key errors: the game's")
+""")
+    return s
+
+
+@case
+def AH_scanners():
+    s = State()
+    s.load("AH.lua")
+    s.run(r"""
+local AH = NS_TestAddon.AH
+EXIST = { Auctionator = true, AuctionDB = true, ["Auc-Advanced"] = true }
+LOADED_ADDONS = { Auctionator = true, AuctionDB = true }
+C_AddOns.DoesAddOnExist = function(n) return EXIST[n] == true end
+C_AddOns.IsAddOnLoadOnDemand = function(n) return n == "Auc-Advanced" end
+C_AddOns.GetAddOnEnableState = function(n, who) return (n == "Auc-Advanced" and who == "Player-1-00000001") and 2 or 0 end
+REPL = false
+Auctionator = { Config = { Options = { REPLICATE_SCAN = "rs" }, Get = function(_, k) return REPL end } }
+Auctionator.Config.Get = function(k) return REPL end
+local names = AH.Scanners()
+eq(table.concat(names, ","), "Auction House DataBase,Auctioneer", "Auctionator without its replicate scan isn't one")
+REPL = true
+eq(table.concat(AH.Scanners(), ","), "Auctionator,Auction House DataBase,Auctioneer", "with it")
+eq(#AH.SCANNERS, 7, "SCANNERS")
+LOGGED_IN = true
+AH.Scanners()
+EXIST.AuctionDB = false
+eq(#AH.Scanners(), 3, "kept once logged in")
+eq(#AH.Scanners(true), 2, "again reads anew")
+""")
+    return s
+
+
+# ---------------------------------------------------------------------------------------------
+# Handover
+# ---------------------------------------------------------------------------------------------
+@case
+def Handover_take_give():
+    s = State()
+    s.load("Handover.lua")
+    s.run(r"""
+local H = NS_TestAddon.Handover
+TestAddonDB = {}
+OTHER = { flag = true, unset = nil, off = false, n = 5 }
+local function get(k) return function() return OTHER[k] end end
+local function set(k) return function(v) OTHER[k] = v return true end end
+eq(H.Take("TestAddon", "flag", get("flag"), set("flag")), true, "Take")
+eq(OTHER.flag, false, "switched off")
+local held, was = H.Taken("TestAddon", "flag")
+ok(held and was == true, "kept with its value")
+eq(TestAddonDB.handover.took.flag.v, true, "in the owner's saved table")
+eq((H.Pending("TestAddon")), 1, "Pending")
+OTHER.flag = true
+eq(H.Take("TestAddon", "flag"), true, "Take again (defined)")
+eq(OTHER.flag, false, "put back on meanwhile: off again")
+eq(TestAddonDB.handover.took.flag.v, true, "the first value kept")
+eq(H.Give("TestAddon", "flag"), true, "Give")
+eq(OTHER.flag, true, "given back exactly")
+eq((H.Pending("TestAddon")), 0, "nothing held")
+eq(H.Give("TestAddon", "flag"), true, "Give with nothing held")
+-- Unset: back to unset.
+eq(H.Take("TestAddon", "unset", get("unset"), set("unset")), true, "Take an unset one")
+eq(OTHER.unset, false, "unset switched off")
+H.Give("TestAddon", "unset")
+eq(OTHER.unset, nil, "back to unset, not false")
+-- Already off: not ours.
+eq(H.Take("TestAddon", "off", get("off"), set("off")), false, "already off: not taken")
+eq(TestAddonDB.handover.took.off, nil, "no record")
+-- Another off value.
+eq(H.Take("TestAddon", "n", get("n"), set("n"), 0), true, "off = 0")
+eq(OTHER.n, 0, "set to 0")
+H.Give("TestAddon", "n") eq(OTHER.n, 5, "5 back")
+-- A write that fails.
+local okWrite = true
+OTHER.w = true
+local function setw(v) if not okWrite then return false end OTHER.w = v return true end
+okWrite = false
+eq(H.Take("TestAddon", "w", get("w"), setw), false, "a refused write: not taken")
+eq(TestAddonDB.handover.took.w, nil, "and not kept")
+okWrite = true
+H.Take("TestAddon", "w")
+okWrite = false
+eq(H.Give("TestAddon", "w"), false, "a refused give")
+eq((H.Pending("TestAddon")), 1, "kept for later")
+eq(H.GiveAll("TestAddon"), 1, "GiveAll: one left")
+okWrite = true
+eq(H.GiveAll("TestAddon"), 0, "GiveAll: none left")
+eq(OTHER.w, true, "given back")
+-- A set that errors: reported, kept.
+OTHER.e = true
+local boom = false
+H.Take("TestAddon", "e", get("e"), function(v) if boom then error("boom") end OTHER.e = v return true end)
+boom = true
+eq(H.Give("TestAddon", "e"), false, "an erroring set")
+eq(#ERRORS, 1, "reported") table.remove(ERRORS)
+boom = false
+H.Give("TestAddon", "e")
+-- The player changed it since: theirs stands.
+OTHER.c = "a"
+H.Take("TestAddon", "c", get("c"), set("c"), "off")
+OTHER.c = "b"
+eq(H.Give("TestAddon", "c"), true, "Give after the player's change")
+eq(OTHER.c, "b", "the player's value stands")
+eq((H.Pending("TestAddon")), 0, "record dropped")
+-- Re-entry: a write that starts a Take or Give of the same owner.
+OTHER.r = true
+local inner
+H.Take("TestAddon", "r", get("r"), function(v) OTHER.r = v inner = { H.Take("TestAddon", "r"), H.Give("TestAddon", "r") } return true end)
+eq(OTHER.r, false, "taken")
+ok(inner and inner[1] == false and inner[2] == false, "the inner calls let be")
+H.Give("TestAddon", "r")
+eq(OTHER.r, true, "given")
+-- A new session: the get/set gone until Define.
+OTHER.s = true
+H.Take("TestAddon", "s", get("s"), set("s"))
+GloweyHandover.state.defs = {}
+eq(H.Give("TestAddon", "s"), false, "no get/set this session: kept")
+eq(H.Define("TestAddon", "s", { get = get("s"), set = set("s") }), true, "Define")
+eq(H.Give("TestAddon", "s"), true, "then given")
+eq(OTHER.s, true, "back")
+-- Adopt an old record.
+eq(H.Adopt("TestAddon", "old", true), true, "Adopt")
+eq(H.Adopt("TestAddon", "old", false), false, "Adopt over a record: no")
+local h2, w2 = H.Taken("TestAddon", "old") ok(h2 and w2 == true, "adopted")
+local n, keys = H.Pending("TestAddon")
+eq(keys[1], "old", "Pending's keys")
+-- No saved table: nothing taken.
+OTHER.z = true
+eq(H.Take("NoDBAddon", "z", get("z"), set("z")), false, "no <owner>DB: not taken")
+eq(OTHER.z, true, "untouched")
+-- Use: one store per character.
+PER = {}
+H.Use("Gear", function() local g = UnitGUID("player") PER[g] = PER[g] or {} return PER[g] end)
+H.Take("Gear", "z", get("z"), set("z"))
+eq(PER["Player-1-00000001"].took.z.v, true, "kept per GUID")
+H.GiveAll("Gear")
+eq(OTHER.z, true, "given back")
+-- ready() false: nothing done.
+OTHER.q = true
+eq(H.Take("TestAddon", "q", { get = get("q"), set = set("q"), ready = function() return false end }), false, "not ready")
+eq(OTHER.q, true, "untouched")
+-- A secret value: not taken.
+issecretvalue = function(v) return v == "secret" end
+OTHER.sec = "secret"
+eq(H.Take("TestAddon", "sec", get("sec"), set("sec")), false, "secret: not taken")
+issecretvalue = nil
+""")
+    return s
+
+
+@case
+def Handover_specs():
+    s = State()
+    s.load("Handover.lua")
+    s.run(r"""
+local H = NS_TestAddon.Handover
+TestAddonDB = {}
+-- Field: Mastercraft's saved settings.
+MastercraftDB = { settings = { tipTeaches = true } }
+eq(H.Take("TestAddon", "mc", H.Field("Mastercraft", "MastercraftDB.settings", "fishAfterFight")), false, "not loaded: not taken")
+LOADED_ADDONS = { Mastercraft = true }
+eq(H.Take("TestAddon", "mc", H.Field("Mastercraft", "MastercraftDB.settings", "fishAfterFight")), true, "Field")
+eq(MastercraftDB.settings.fishAfterFight, false, "written")
+H.Take("TestAddon", "hide", H.Field("Mastercraft", function() return MastercraftDB.settings end, "fishHideUI", "never"))
+eq(MastercraftDB.settings.fishHideUI, "never", "Field with a root function and an off")
+eq(H.GiveAll("TestAddon"), 0, "GiveAll")
+eq(MastercraftDB.settings.fishAfterFight, nil, "unset again")
+eq(MastercraftDB.settings.fishHideUI, nil, "unset again")
+MastercraftDB = nil
+eq(H.Take("TestAddon", "mc"), false, "its table gone: not taken")
+-- CVar.
+CVARS = { autoLootDefault = "0", softTargetInteract = "3" }
+C_CVar = { GetCVar = function(n) return CVARS[n] end, SetCVar = function(n, v) if LOCKED then return false end CVARS[n] = tostring(v) return true end,
+	GetCVarDefault = function(n) return "1" end }
+eq(H.Take("TestAddon", "cv", H.CVar("softTargetInteract", "0")), true, "CVar")
+eq(CVARS.softTargetInteract, "0", "set")
+LOCKED = true
+eq(H.Give("TestAddon", "cv"), false, "SetCVar refused: kept")
+LOCKED = nil
+eq(H.Give("TestAddon", "cv"), true, "then given")
+eq(CVARS.softTargetInteract, "3", "back")
+-- Dui: the real Daylight UI only.
+DSTORE = { ["raid.on.fortitude"] = true }
+MODON = true
+DaylightUI = { API = { major = 1, GetSetting = function(scope, path) return DSTORE[path] end,
+	IsModuleEnabled = function(m) return MODON end } }
+function DaylightUI:Set(scope, path, v) if not MODON then return false end DSTORE[path] = v return true end
+eq(H.Take("TestAddon", "dui", H.Dui("Buffs", "raid.on.fortitude")), true, "Dui")
+eq(DSTORE["raid.on.fortitude"], false, "set")
+MODON = false
+eq(H.Give("TestAddon", "dui"), false, "module off: kept")
+MODON = true
+eq(H.Give("TestAddon", "dui"), true, "given")
+eq(DSTORE["raid.on.fortitude"], true, "back")
+DaylightUI = nil
+eq(H.Take("TestAddon", "dui"), false, "no Daylight UI: nothing")
+""")
+    return s
+
+
+@case
+def Handover_ask_once():
+    s = State()
+    s.load("Handover.lua")
+    s.run(r"""
+local H = NS_TestAddon.Handover
+TestAddonDB = {}
+NOTES, NOTE_OK, LAST = 0, false, nil
+NS_TestAddon.Guide = { Note = function(title, body, main, other, onClose)
+	NOTES = NOTES + 1
+	if not NOTE_OK then return false end
+	LAST = { title = title, body = body, main = main, other = other, onClose = onClose }
+	return true
+end }
+local picked
+local spec = { owner = "TestAddon", id = "mastercraft", title = function() return "T" end, body = "B",
+	main = { "Ours", function() picked = "ours" end }, other = { "Theirs", function() picked = "theirs" end } }
+local shown, why = H.AskOnce(spec)
+ok(not shown and why == "later", "can't show: later (" .. tostring(why) .. ")")
+eq(NOTES, 1, "asked the note once")
+shown, why = H.AskOnce(spec)
+eq(why, "waiting", "a retry already waits")
+eq(NOTES, 1, "not asked again meanwhile")
+NOTE_OK = true
+RunTimers(19)
+eq(NOTES, 1, "not before the gap")
+RunTimers(2)
+eq(NOTES, 2, "the retry")
+ok(LAST and LAST.title == "T" and LAST.body == "B", "title from a function, body")
+eq(LAST.main[1], "Ours", "main label")
+eq(TestAddonDB.handover.asked.mastercraft, nil, "not asked until answered")
+LAST.other[2]()
+eq(picked, "theirs", "the answer's fn")
+eq(TestAddonDB.handover.asked.mastercraft, true, "asked once answered")
+shown, why = H.AskOnce(spec)
+eq(why, "asked", "never again")
+-- The X answers too.
+local spec2 = { owner = "TestAddon", id = "x", title = "t", body = "b", main = { "M", function() end } }
+eq(H.AskOnce(spec2), true, "shown")
+LAST.onClose()
+eq(select(2, H.AskOnce(spec2)), "asked", "closed counts as answered")
+-- when(), combat, bounded tries.
+local spec3 = { owner = "TestAddon", id = "w", title = "t", body = "b", main = { "M", function() end }, when = function() return false end }
+eq(select(2, H.AskOnce(spec3)), "not now", "when false")
+NOTE_OK = false
+NOTES = 0
+local spec4 = { owner = "TestAddon", id = "g", title = "t", body = "b", main = { "M", function() end }, tries = 3, gap = 5 }
+H.AskOnce(spec4)
+RunTimers(100)
+eq(NOTES, 3, "three tries, then no more")
+eq(select(2, H.AskOnce(spec4, 2)), "gave up", "gave up")
+InCombatLockdown = function() return true end
+NOTE_OK, NOTES = true, 0
+local spec5 = { owner = "TestAddon", id = "c", title = "t", body = "b", main = { "M", function() end }, gap = 1 }
+eq(select(2, H.AskOnce(spec5)), "later", "in a fight: later")
+eq(NOTES, 0, "no note in a fight")
+InCombatLockdown = function() return false end
+RunTimers(2)
+eq(NOTES, 1, "shown after the fight")
+-- Own flags.
+local flag = false
+local spec6 = { owner = "TestAddon", id = "o", title = "t", body = "b", main = { "M", function() end },
+	asked = function() return flag end, setAsked = function() flag = true end }
+H.AskOnce(spec6) LAST.main[2]()
+eq(flag, true, "setAsked")
+eq(TestAddonDB.handover.asked.o, nil, "not in the store")
+eq(select(2, H.AskOnce(spec6)), "asked", "asked()")
+-- No guide.
+eq(select(2, H.AskOnce({ owner = "Nobody", id = "n", main = { "M", function() end } })), "no guide", "no guide")
+""")
+    return s
+
+
+@case
+def Handover_ask_on_guide():
+    # The real note: Host.lua's stand-in, Guide.lua's ns.Guide.Note.
+    s = State()
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.load("Handover.lua")
+    s.run(r"""
+local ns = NS_TestAddon
+TestAddonDB = {}
+LOADED_ADDONS = { TestAddon = true }
+Fire("ADDON_LOADED", "TestAddon")
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(1)
+ok(type(ns.Guide) == "table" and type(ns.Guide.Note) == "function", "ns.Guide.Note")
+local picked
+local shown, why = ns.Handover.AskOnce({ owner = "TestAddon", id = "q", title = "Which one?", body = "Ours or theirs.",
+	main = { "Ours", function() picked = "ours" end }, other = { "Theirs", function() picked = "theirs" end } })
+eq(shown, true, "shown on the guide's note (" .. tostring(why) .. ")")
+-- The note's main button: find it by its label.
+local function find(f, label, seen)
+	seen = seen or {}
+	if type(f) ~= "table" or seen[f] then return nil end
+	seen[f] = true
+	if f.__kind == "Button" and f.text and f.text.__text == label then return f end
+	for _, k in ipairs(f.__kids or {}) do local b = find(k, label, seen) if b then return b end end
+	return nil
+end
+local main = find(UIParent, "Ours")
+ok(main ~= nil, "the main button")
+if main then main:Click() end
+eq(picked, "ours", "answered")
+eq(TestAddonDB.handover.asked.q, true, "asked")
+eq(select(2, ns.Handover.AskOnce({ owner = "TestAddon", id = "q", title = "t", body = "b", main = { "M", function() end } })), "asked", "once")
+""")
+    return s
+
+
+# ---------------------------------------------------------------------------------------------
+# Two copies: the newest wins, either load order
+# ---------------------------------------------------------------------------------------------
+STATE_SETUP = {
+    # A piece of state made through the first copy, checked through the second plugin after.
+    "Items.lua": ("C_Item.IsItemDataCachedByID = function() return false end "
+                  "HEARD = 0 NS_PluginA.Items.Want(5, 'a', function() HEARD = HEARD + 1 end)",
+                  "Fire('GET_ITEM_INFO_RECEIVED', 5, true) eq(HEARD, 1, 'a wait made under the first copy is heard') "
+                  "eq(Registered('GET_ITEM_INFO_RECEIVED'), 0, 'and let go')"),
+    "AH.lua": ("NS_PluginA.AH.Claim('PluginA', true)",
+               "eq(NS_PluginB.AH.Busy('PluginB'), true, 'a claim made under the first copy') "
+               "NS_PluginB.AH.Claim('PluginA', false) eq(NS_PluginA.AH.Busy(), false, 'released')"),
+    "Settings.lua": ("SA = NS_PluginA.Settings.New('PluginA', { x = 3 })",
+                     "eq(SA.Get('x'), 3, 'a reader made under the first copy') "
+                     "eq(NS_PluginB.Settings.New('PluginA'), SA, 'the same record')"),
+    "Handover.lua": ("PluginADB = {} O = { v = true } NS_PluginA.Handover.Take('PluginA', 'v', "
+                     "function() return O.v end, function(x) O.v = x return true end)",
+                     "eq(O.v, false, 'taken') eq(NS_PluginB.Handover.Give('PluginA', 'v'), true, "
+                     "'given under the second copy') eq(O.v, true, 'back')"),
+    "Text.lua": ("", "eq(NS_PluginA.Text.Fold('ÀB'), 'àb', 'Fold')"),
+    "Locale.lua": ("NS_PluginA.Locale.New('PluginA', NS_PluginA, {})",
+                   "eq(NS_PluginA.L.Hello, 'Hello', 'L made under the first copy') "
+                   "NS_PluginB.Locale.New('PluginB', NS_PluginB, {}) eq(NS_PluginB.Plural(1, '%d a', '%d b'), '1 a', 'Plural')"),
+}
+
+
+def mixed(name, newer_first):
+    glob, bind = NEW[name]
+    s = State()
+    src = lib_src(name)
+    src2 = newer(src)
+    first, second = (src2, src) if newer_first else (src, src2)
+    s.load(name, "PluginA", first)
+    setup, check = STATE_SETUP[name]
+    if setup:
+        s.run(setup)
+    s.load(name, "PluginB", second)
+    want = C.minor_of(src) + 1
+    s.run(r"""
+local lib = %s
+eq(lib.minor, %d, "the newest MINOR installed")
+eq(NS_PluginA.%s.Marker and NS_PluginA.%s.Marker(), "new", "the first plugin reaches the newest code")
+eq(NS_PluginB.%s.Marker and NS_PluginB.%s.Marker(), "new", "the second plugin reaches the newest code")
+eq(NS_PluginA.%s, NS_PluginB.%s, "one shared binding")
+""" % (glob, want, bind, bind, bind, bind, bind, bind))
+    s.run(check)
+    return s
+
+
+for _name in NEW:
+    for _order in (False, True):
+        def _mk(n=_name, o=_order):
+            def f():
+                return mixed(n, o)
+            f.__name__ = "Mixed_%s_%s" % (n[:-4], "newer_first" if o else "older_first")
+            return f
+        case(_mk())
+
+
+# ---------------------------------------------------------------------------------------------
+# Load: nothing but registering
+# ---------------------------------------------------------------------------------------------
+@case
+def Load_costs_nothing():
+    s = State()
+    s.run(r"""
+FRAMES = 0
+local cf = CreateFrame
+CreateFrame = function(...) FRAMES = FRAMES + 1 return cf(...) end
+TIMERS = 0
+local after = C_Timer.After
+C_Timer.After = function(...) TIMERS = TIMERS + 1 return after(...) end
+""")
+    for name in NEW:
+        s.load(name, "PluginA")
+        s.load(name, "GloweyLib")
+    s.run(r"""
+eq(FRAMES, 0, "frames made at load")
+eq(TIMERS, 0, "timers started at load")
+local n = 0 for _, set in pairs(EVENTS_T) do for _ in pairs(set) do n = n + 1 end end
+eq(n, 0, "events registered at load")
+eq(next(NS_GloweyLib), nil, "the dev .toc's GloweyLib binds nothing")
+for _, k in ipairs({ "Locale", "Text", "Items", "Settings", "AH", "Handover" }) do ok(NS_PluginA[k] ~= nil, "ns." .. k .. " bound") end
+""")
+    return s
+
+
+def main(argv):
+    picked = [c for c in CASES if not argv or any(c.__name__.startswith(a) for a in argv)]
+    bad = 0
+    for c in picked:
+        try:
+            fails = c().fails()
+        except Exception as e:  # a Lua error outside pcall, or a broken case
+            fails = ["raised: %s" % str(e)[:600]]
+        print(("FAIL " if fails else "ok   ") + c.__name__)
+        for f in fails:
+            print("     - " + f)
+        bad += 1 if fails else 0
+    print("%d cases, %d failed" % (len(picked), bad))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

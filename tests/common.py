@@ -25,6 +25,12 @@ MODULES = {
     "Update.lua": "GloweyUpdate",
     "Guide.lua": "GloweyGuide",
     "TipFallback.lua": "GloweyTipFallback",
+    "Locale.lua": "GloweyLocale",
+    "Text.lua": "GloweyText",
+    "Items.lua": "GloweyItems",
+    "Settings.lua": "GloweySettings",
+    "AH.lua": "GloweyAH",
+    "Handover.lua": "GloweyHandover",
 }
 
 

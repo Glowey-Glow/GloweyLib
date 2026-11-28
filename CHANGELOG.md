@@ -22,3 +22,9 @@ plugins pin in their .pkgmeta.
 - ErrorTag: errors in the library's own files also get "[GloweyLib <module>]".
 - TipFallback: an error part way through a tooltip resets the running code's state.
 - tests/: the same-MINOR, Hub and mixed-install checks (README, Checks).
+- New shared services, each MINOR 1 (README, The shared services): Locale.lua (the text loader of
+  the five Locales.lua), Text.lua (letters, widths, money, Guid, CharKey), Items.lua (item data,
+  its event only while something waits), Settings.lua (the cached settings reader), AH.lua (one
+  Auction House claim list, `_G.GloweyAHBusy` as before; Daylight UI's Auction House and the house
+  key), Handover.lua (take and give back other addons' settings exactly; the ask-once question).
+- tests/modcheck.py: each new module's behavior, beside a newer copy of itself, and its load cost.

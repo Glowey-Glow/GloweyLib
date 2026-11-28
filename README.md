@@ -13,6 +13,12 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 | `Update.lua` | 1 | "A newer version is out" over addon messages; `ns.UpdateGroup()` | `_G.GloweyUpdate` |
 | `Guide.lua` | 1 | Welcome, What's New, tours, `ns.Guide` and `ns.Pad` (per plugin) | `_G.GloweyGuide` |
 | `TipFallback.lua` | 1 | Item tooltip lines when Daylight UI's tooltips are off; `ns.TipFallback(fn)` | `_G.GloweyTipFallback` |
+| `Locale.lua` | 1 | The text loader: `ns.Locale.New(ADDON, ns, GAME, opts)` makes `ns.L`, `ns.LOCALE`, `ns.Plural`, `ns.GameText`, `ns.GameTagged` | `_G.GloweyLocale` |
+| `Text.lua` | 1 | Letters (CharCount, CutBytes, Fold, UpperFirst), Width, Money, and who: Guid, CharKey; `ns.Text` | `_G.GloweyText` |
+| `Items.lua` | 1 | Waiting for item data (the event only while anything waits), Name, Info; `ns.Items` | `_G.GloweyItems` |
+| `Settings.lua` | 1 | The cached settings reader: `ns.Settings.New(ADDON, DEFAULTS)` | `_G.GloweySettings` |
+| `AH.lua` | 1 | Who uses the Auction House (`Claim` / `Busy`), Daylight UI's Auction House, the house key; `ns.AH` | `_G.GloweyAH` (claims: `_G.GloweyAHBusy`) |
+| `Handover.lua` | 1 | Taking another addon's (or Daylight UI's, or a CVar's) setting and giving it back exactly; the ask-once question; `ns.Handover` | `_G.GloweyHandover` |
 
 ## How a plugin embeds it
 
@@ -27,8 +33,11 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 
 2. `.gitignore`: `Libs/GloweyLib` (the packager fills it; for local work it is a junction).
 3. The `.toc` lists `Libs\GloweyLib\<file>.lua` where the plugin's own copies used to be:
-   `ErrorTag.lua` first of all, then after the locales `Host.lua`, `Hub.lua`, `Update.lua`,
-   `Guide.lua`, and `TipFallback.lua` where the plugin needs it. Only the modules it uses.
+   `ErrorTag.lua` first of all, then `Locale.lua` and `Text.lua` before the plugin's
+   `Locales\Locales.lua` (Locale works before Host.lua), then after the locales `Host.lua`,
+   `Hub.lua`, `Update.lua`, `Guide.lua`, `TipFallback.lua`, `Items.lua`, `Settings.lua`, `AH.lua`
+   and `Handover.lua` where the plugin needs them (Settings and Handover find `ns.API`, `ns.DUI`
+   and `ns.Guide` at the time of each call). Only the modules it uses.
 4. `## X-Glowey-Prefix: <prefix>` in the `.toc` names its addon-message prefix (16 characters at
    most). Keep the one the plugin always had, or older releases stop hearing newer ones.
 5. Local work: make the plugin's `Libs\GloweyLib` a junction to this folder:
@@ -43,6 +52,75 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 `GloweyLib.toc` is a dev `.toc` only: loaded as an addon, the modules install their code and
 register nothing for the GloweyLib folder itself (Host.lua is left out of it). The plugins don't
 need it.
+
+## The shared services
+
+Each binds one table in the plugin's `ns` (`ns.Text`, `ns.Items`, ...): the same table for every
+plugin, whose every function is looked up in the newest `lib.impl` at the time of the call. Nothing
+runs at load beyond that: no frame, event, timer or OnUpdate until a plugin asks (checked by
+`tests/modcheck.py`). Every call into another addon (Daylight UI's inside parts, AHDB, Mastercraft,
+Auctionator) is checked and wrapped in a pcall; a secret value is never compared or stored.
+
+**Locale** (`Locale.lua`). `ns.Locale.New(ADDON, ns, GAME, opts)` from the plugin's
+`Locales\Locales.lua`, which keeps only its `GAME` table (keys whose English is one of the game's
+global strings) and what is its own (Addon Skins' `ns.Module` / `ns.In`). `ns.LOCALE` is Daylight
+UI's pick, else Glowey's Plugins' Language pick (the plugin's `<Addon>Settings` or Host's newer
+shared state, read as New runs: it works before Host.lua), else the game's. `opts`:
+`daylight = true` (a missing line comes from `DaylightUI.L`: Addon Skins), `gameText = "always"`
+(Gear), `plural = "format"` (default: Essentials, Fishing, Gear), `"pick"` (Addon Skins) or `"key"`
+(Recipes: forms are English keys, Russian's few is `"<many>|few"`). Like Guide.lua, what New builds
+(`ns.L`'s metatable, the plural rule) is the plugin's own, made by the impl current as it runs.
+Replaces each plugin's `Locales\Locales.lua` engine: Essentials :22-169, Fishing :21-116, Gear
+:21-112, Recipes :9-125, Addon Skins :13-104 (about 500 lines; the GAME tables stay).
+
+**Text** (`Text.lua`). `CharCount`, `FirstChar`, `CutBytes(s, max)`, `Fold(s)` (A to Z, Latin-1,
+Latin Extended-A, Cyrillic; a non-string comes back as it was), `UpperFirst`, `Width(fs)` (nil
+while secret), `Money(copper, signed)` (Daylight UI's MoneyString, else the game's GetMoneyString,
+else "1g 2s 3c"; a loss is "-..." when signed, else 0), `Guid()`, `CharKey(records, owners)` (the
+GUID-kept character key, now that the realm name is empty). Replaces Essentials Core.lua:171-285
+and Halo.lua:190-262, Fishing Core.lua:2565-2640, Recipes Core.lua:221-248 (its Fold returns ""
+for a non-string: keep `Fold(x or "")`) and Calc.lua:675-686, Gear Window.lua:855-866 /
+Quest.lua:81-84 / Game.lua:442, Addon Skins Status.lua:250-254 (about 250 lines).
+
+**Items** (`Items.lua`). `Want(itemID, owner, fn)` -> true when the data is there (fn not called),
+else false: the game is asked to load it and `fn(itemID, success)` runs once when it comes. One
+frame for all; `GET_ITEM_INFO_RECEIVED` registered only while something waits (Fishing's pattern,
+Core.lua:2462-2474), one table lookup for an item nobody waits for. `Drop(owner[, itemID])`,
+`Waiting(itemID[, owner])`, `Name(itemID, fallback)`, `Info(itemID)` (guarded), `Cached`,
+`Request`. Replaces the always-on listeners in Recipes Core.lua:426 / Shop.lua:2829-2838 and Gear
+Core.lua:418-427 (the parked-item waits there), and Fishing Core.lua:2462-2474, :1738-1745.
+
+**Settings** (`Settings.lua`). `local Set = ns.Settings.New(ADDON, DEFAULTS)`: `Set.Get(path)`,
+`Set.Reader(prefix)`, `Set.Set(path, value)` (true once written), `Set.Forget()`. A value the API
+answered is kept once logged in, until a SettingChanged for the plugin (or its Login); a default
+standing in for a nil answer is never kept; flat and nested defaults both work. Replaces
+Essentials Core.lua:41-80, Fishing Core.lua:55-79, Gear Core.lua:157-184 and :567-571, Recipes
+Core.lua:88-101 (which kept nothing: 56 call sites now read a kept value). About 90 lines.
+
+**AH** (`AH.lua`). `Claim(owner, on)` and `Busy([except])` on the claim list `_G.GloweyAHBusy`,
+the same table and shape Recipes' and Gear's releases use, so old and new interoperate; AHDB's
+`AuctionDB.ahBusy` is set while anybody claims and cleared only when the last claim goes and we set
+it. `Module()` (Daylight UI's AuctionHouse module, kept once found), `Dui()` (only while its window
+is the one in use), `Store()` (its price store and key), `HouseKey([fallback])` (Daylight UI's
+ruleset key, else the same "<Region>-<Rules>" key from the game: Recipes Store.lua's), `Rules()`,
+`Buying()`, `Mogul()` (prices; Mogul owns the house), `Scanners([again])`, `SCANNERS`. Replaces
+Recipes PriceSources.lua:334-371 and Prices.lua:26-29, :139-159, :298-304, :458-488, Store.lua's
+key reading (:40-100, :374-386), Gear Sweep.lua:283-313, Market.lua:120-160, :1258-1349,
+Check.lua:333-347 (about 330 lines).
+
+**Handover** (`Handover.lua`). `Take(owner, key, get, set, off)` keeps the value it had (nil:
+unset) in `<owner>DB.handover.took[key]` once the write went through, and sets it off again if it
+was put back on; a value already off is not taken. `Give(owner, key)` writes it back exactly and
+drops the record only when that write went through (a value the player changed since is left as
+theirs). `GiveAll`, `Pending` (for Revert buttons), `Taken`, `Define` (get/set for a session that
+never took it), `Adopt` (an old record moved in), `Use(owner, store)` (Gear: per character).
+Specs: `Field(addon, "MastercraftDB.settings", field[, off])`, `CVar(name[, off])`,
+`Dui(scope, path[, off])`. `AskOnce{ owner, id, title, body, main, other, onClose, when, ... }`:
+the question on the plugin's own guide note (`ns.Guide.Note`), asked once answered, retried a few
+times when it can't show (a bounded wait, never a poll). Replaces Essentials BuffManners.lua
+:95-227 (duiGave) and :240-266 (AskSelfBy), Fishing Core.lua:2503-2563, Recipes Tips.lua:346-390,
+Gear Overlap.lua:118-266 (its State/Took/Apply), Addon Skins Core.lua:2658-2790 (ns.Handover's
+engine; its Choices.lua window stays), and the three MastercraftSettings() (about 350 lines).
 
 ## The MINOR rule
 
@@ -86,10 +164,16 @@ elsewhere. Released copies are read straight from the plugin repos with `git sho
 - `tests/hubcheck.py`: Hub.lua on a fake Daylight UI, beside the released MINOR 1 copies, in
   several load orders: one "Glowey's" entry in member order, a lone plugin unfolded, a late joiner
   folding nothing, a `.toc`-marked newcomer last.
+- `tests/modcheck.py`: the shared services (Locale, Text, Items, Settings, AH, Handover), each
+  on its own on the harness's fake game (Settings also on Host.lua's stand-in, AskOnce on
+  Guide.lua's real note, AH beside the claim code Recipes' and Gear's releases carry), then each
+  module beside a newer copy of itself in both load orders (the newest installed, every binding
+  reaching it, state kept), and loading them all costing no frame, event or timer
+  (`python -I tests/modcheck.py Items AH` runs only those cases).
 - `tests/mixcheck.py`: all five plugins in one Lua state on the harness's fake game, each from its
   working copy or a release (`python -I tests/mixcheck.py DaylightFishing@v1.10.1 GloweyGear ...`;
   `@latest` works too). With no arguments: all working copies, each plugin's latest release among
   the others (loaded first and last), then all latest releases. Checks one listener where copies
   share one, each version heard and answered once, each error tagged once (and GloweyLib's own with
   its module), the newest MINOR installed, every guide hearing a fight.
-- `tests/run.py` runs all three.
+- `tests/run.py` runs all four.
