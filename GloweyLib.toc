@@ -20,3 +20,4 @@ Settings.lua
 AH.lua
 Handover.lua
 Notices.lua
+Clash.lua

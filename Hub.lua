@@ -5,6 +5,12 @@
 -- with ns.Hub.Register(addon) (each plugin embedding this file is registered as it loads), or,
 -- counted before it loads, with "## X-Glowey-Hub: 1" in its .toc. The fold counts the plugins that
 -- joined, not the ones on: a lone plugin keeps its own section, and both fold as the second joins.
+-- MINOR 3: the search watch wraps OptionsPanel.Search through Daylight UI's plugin API (me.Wrap, as
+-- "GloweyHub"), never hooksecurefunc; a Daylight UI without me.Wrap (API before 1.3) gets no watch.
+-- A wrap, not an after-hook: Search draws its results before it returns, so the folded pages must
+-- be listed before it runs, or a query pasted (or the first two letters typed) finds none of them.
+-- Also MINOR 3: each plugin's overview ends with a button to the "Overlaps With Other Addons" window
+-- (Clash.lua's HubItem) while a plugin carrying Clash.lua is loaded.
 --
 -- With Daylight UI loaded and two or more of these plugins joined (loaded with pages), their sections
 -- on the options window's rail fold into one: "Glowey's". Its page list has a row for each
@@ -18,16 +24,17 @@
 -- `pageOrder` (Plugins.lua Adopt), and a page's `hidden` and `onShow` (Options/Registry.lua
 -- RegisterModule, pageShown; Options/Panel.lua Show). Were a later Daylight UI to stop passing them
 -- on, each plugin's pages show in its own section again, or all of them unfolded in the hub: never
--- an error. The search watch is a hook on Daylight UI's OptionsPanel.Search, after type checks.
+-- an error. The search watch is a wrap on Daylight UI's OptionsPanel.Search (me.Wrap: API.md
+-- "Daylight UI's internals"; OptionsPanel is a table of the core's own), after type checks.
 --
 -- Without Daylight UI (or with only one of them on) nothing here changes anything: Join registers
 -- the plugin and its module the way it always did.
 
--- luacheck: read globals C_AddOns C_Timer hooksecurefunc geterrorhandler GetAddOnInfo IsAddOnLoaded strtrim
+-- luacheck: read globals C_AddOns C_Timer geterrorhandler GetAddOnInfo IsAddOnLoaded strtrim
 -- luacheck: read globals GetNumAddOns GetAddOnMetadata
 
 local ADDON, ns = ...
-local MINOR = 2
+local MINOR = 3
 
 local lib = _G.GloweyHub
 if type(lib) ~= "table" then
@@ -134,24 +141,31 @@ lib.impl = (function()
 	end
 	local function WatchSearch()
 		if S.watching then return end
-		local P = _G.DaylightUI and rawget(_G.DaylightUI, "OptionsPanel")
-		if type(P) ~= "table" or type(P.Search) ~= "function" or type(hooksecurefunc) ~= "function" then return end
-		S.watching = true
-		hooksecurefunc(P, "Search", function(text)
+		local D = _G.DaylightUI
+		local P = type(D) == "table" and rawget(D, "OptionsPanel")
+		local API = type(D) == "table" and rawget(D, "API")
+		if type(P) ~= "table" or type(P.Search) ~= "function" or type(API) ~= "table" or type(API.For) ~= "function" then
+			return
+		end
+		local okMe, me = pcall(API.For, I.SECTION_PLUGIN)
+		local wrap = okMe and type(me) == "table" and me.Wrap
+		if type(wrap) ~= "function" then return end
+		local ok, h = pcall(wrap, P, "Search", function(search, text, ...)
 			local need = type(P.MIN_QUERY) == "number" and P.MIN_QUERY or 2
 			local q = type(text) == "string" and strtrim(text) or ""
 			if #q >= need then
 				S.searching = true
-				return
+			elseif S.searching then
+				S.searching = false
+				S.linger = true
+				C_Timer.After(0, function()
+					S.linger = false
+					Refresh()
+				end)
 			end
-			if not S.searching then return end
-			S.searching = false
-			S.linger = true
-			C_Timer.After(0, function()
-				S.linger = false
-				Refresh()
-			end)
+			return search(text, ...)
 		end)
+		if ok and h then S.watching = true end
 	end
 
 	-- The plugin whose pages are open on the hub's list.
@@ -201,6 +215,13 @@ lib.impl = (function()
 				func = function() I.Show(addon, id) end }
 		end
 		if #items == 0 then items[1] = { type = "text", label = plugin.blurb or "" } end
+		-- (Clash.lua's "Overlaps With Other Addons" window, when a plugin carries it: one row.)
+		local clash = rawget(_G, "GloweyClash")
+		local hubItem = type(clash) == "table" and type(clash.impl) == "table" and clash.impl.HubItem
+		if type(hubItem) == "function" then
+			local ok, item = pcall(hubItem, addon)
+			if ok and type(item) == "table" then items[#items + 1] = item end
+		end
 		return {
 			id = "hub",
 			label = plugin.short or plugin.title,

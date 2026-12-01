@@ -35,9 +35,15 @@
 -- AHDB (folder AuctionDB) reads AuctionDB.ahBusy and holds its own requests while it is set (AHDB
 -- 2.8.3 Scan.lua:291-296, Live.lua:267); the client keeps only the newest pending request.
 --
--- Daylight UI's Auction House has no public API for any of this: everything goes through its
--- module's own tables, checked and wrapped at every step, nil when one is missing (each caller then
--- does what it did without Daylight UI):
+-- Daylight UI's Auction House publishes its prices: DaylightUI.AuctionPrices (DaylightUI\API.md
+-- "Auction House prices": API 1.15 Item, Offer, ScannedAt, Vendor, Soulbound, CUT, Ago; 1.18 Shown,
+-- Last, Request), and DaylightUI.On("AuctionPricesChanged", fn) when a number moved. The table is
+-- absent while its module is off and while DaylightMogul owns the house. Price reads go there first
+-- (Recipes Prices.lua Published, Pane.lua; Store() below only for a Daylight UI before 1.18 and
+-- for what the API doesn't give: its daily lows and how many items it knows). The rest of this
+-- file has no public call: which window is in use, the ruleset key, the raw store and a pending
+-- buy go through its module's own tables, checked and wrapped at every step, nil when one is
+-- missing (each caller then does what it did without Daylight UI):
 --   DaylightUI:GetModule("AuctionHouse") (DaylightUI\Core.lua:721), registered with ns = ns
 --     (DaylightUI_AuctionHouse\Module.lua:5-8), .enabled once it runs (Core.lua:773);
 --   DaylightUI.ahMogul: DaylightMogul owns the house (Module.lua:18);
@@ -51,12 +57,14 @@
 -- Gear without Daylight UI keyed houses by realm number and faction (Market.lua:165-176): its saved
 -- houses need a move to this key (README, phase B).
 --
--- Shared (MINOR 1): one global, _G.GloweyAH; the copy with the highest MINOR provides the code
+-- Shared (MINOR 2): one global, _G.GloweyAH; the copy with the highest MINOR provides the code
 -- (lib.impl), called at the time of each call. Nothing is read at load.
+-- MINOR 2: the note above on Daylight UI's published prices (DaylightUI.AuctionPrices); the code is
+-- MINOR 1's.
 -- luacheck: read globals C_AddOns UnitGUID IsLoggedIn GetRealmName C_GameRules Enum StaticPopup_Visible
 
 local ADDON, ns = ...
-local MINOR = 1
+local MINOR = 2
 
 local lib = _G.GloweyAH
 if type(lib) ~= "table" then

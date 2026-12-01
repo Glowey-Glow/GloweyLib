@@ -24,6 +24,7 @@ NEW = {
     "Settings.lua": ("GloweySettings", "Settings"),
     "AH.lua": ("GloweyAH", "AH"),
     "Handover.lua": ("GloweyHandover", "Handover"),
+    "Clash.lua": ("GloweyClash", "Clash"),
 }
 
 PRELUDE = r"""
@@ -1317,6 +1318,470 @@ eq(select(2, ns.Handover.AskOnce({ owner = "TestAddon", id = "q", title = "t", b
 
 
 # ---------------------------------------------------------------------------------------------
+# Clash: other addons overlapping ours, the window and the login note
+# ---------------------------------------------------------------------------------------------
+CLASH_SETUP = r"""
+local ns = NS_TestAddon
+TestAddonDB = TestAddonDB or {}
+LOADED_ADDONS = { TestAddon = true, RivalAddon = true }
+C_AddOns.GetAddOnMetadata = function(name, field)
+	if field == "Title" then return name == "RivalAddon" and "|cff00ff00Rival|r Addon" or ("Glowey's " .. name .. " (DaylightUI Plugin)") end
+	return nil
+end
+RIVAL = { on = true }
+OURS = { on = true }
+USED = {}
+OPENED = 0
+local spec = { off = false, get = function() return RIVAL.on end, set = function(v) RIVAL.on = v return true end }
+ns.Clash.Declare("TestAddon", {
+	id = "job", label = "The Job", page = "jobPage",
+	rivals = { { addon = "RivalAddon", name = "Rival", options = function() OPENED = OPENED + 1 end, handover = spec },
+	           { addon = "NotLoaded", name = "Nobody" } },
+	status = function()
+		if OURS.on and RIVAL.on then return "both" end
+		return OURS.on and "ours" or "theirs"
+	end,
+	use = function(side, addon) USED[#USED + 1] = side .. ":" .. addon OURS.on = side == "ours" end,
+	frames = { "TestAddonFrame" },
+	slash = { "TESTADDON" },
+	bindings = { "CLICK TestAddonButton:LeftButton" },
+})
+function Rows(kind)
+	local out = {}
+	for _, e in ipairs(ns.Clash.Items()) do if kind == nil or e.kind == kind then out[#out + 1] = e end end
+	return out
+end
+function FindButton(f, label, seen)
+	seen = seen or {}
+	if type(f) ~= "table" or seen[f] then return nil end
+	seen[f] = true
+	-- The words a player sees: a button with its own label (Daylight UI's, Host's) shows only that
+	-- label, never the Button's own text (b:SetText alone left the Overlaps window's buttons blank).
+	local shown = f.text and f.text.__text or (not f.text and f.__text) or nil
+	if f.__kind == "Button" and f:IsVisible() and shown == label then return f end
+	for _, k in ipairs(f.__kids or {}) do local b = FindButton(k, label, seen) if b then return b end end
+	return nil
+end
+function Login()
+	Fire("ADDON_LOADED", "TestAddon")
+	LOGGED_IN = true
+	Fire("PLAYER_LOGIN")
+	Fire("PLAYER_ENTERING_WORLD", true, false)
+end
+"""
+
+
+def clash_state(before=""):
+    s = State()
+    s.run(before)
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.load("Handover.lua")
+    s.load("Clash.lua")
+    s.run(CLASH_SETUP)
+    return s
+
+
+@case
+def Clash_rivals_pick_and_note():
+    s = clash_state()
+    s.run(r"""
+local ns = NS_TestAddon
+Login()
+RunTimers(30)
+local rows = Rows("rival")
+eq(#rows, 1, "one loaded rival (the other isn't loaded)")
+local e = rows[1]
+eq(e and e.title, "Rival Addon", "its .toc title, colors stripped")
+eq(e and e.status, "both", "both do it before any pick")
+eq(e and e.canUse, true, "a choice")
+eq(RIVAL.on, true, "nothing switched before the player picks")
+ok(FindButton(UIParent, GloweyClash.impl.T("SHOW")) ~= nil, "the login note's Show Overlaps")
+eq(TestAddonDB.clash.seen[e.id], true, "seen once noted")
+GloweyClash.impl.Use(e, "ours")
+eq(USED[1], "ours:RivalAddon", "the plugin's own use()")
+eq(RIVAL.on, false, "Use Ours: their switch off")
+eq(TestAddonDB.handover.took["clash:job:RivalAddon"] ~= nil, true, "what it was is kept")
+eq(TestAddonDB.clash.picks[e.id], "ours", "the pick kept")
+eq(Rows("rival")[1].status, "ours", "now ours")
+GloweyClash.impl.Use(Rows("rival")[1], "theirs")
+eq(RIVAL.on, true, "Use Theirs: their switch back")
+eq(TestAddonDB.handover.took["clash:job:RivalAddon"], nil, "the record dropped")
+eq(Rows("rival")[1].status, "theirs", "now theirs")
+GloweyClash.impl.Ignore(Rows("rival")[1], true)
+eq(Rows("rival")[1].ignored, true, "ignored")
+GloweyClash.impl.Ignore(Rows("rival")[1], false)
+eq(Rows("rival")[1].ignored, false, "watched again")
+-- A later login: nothing new, no note.
+local up = FindButton(UIParent, GloweyClash.impl.T("SHOW"))
+if up then up:Click() end
+RunTimers(1)
+if GloweyClashWindow then GloweyClashWindow:Hide() end
+GloweyClash.state.noticed = nil
+GloweyClash.impl.Notice()
+ok(FindButton(UIParent, GloweyClash.impl.T("SHOW")) == nil, "no note when nothing is new")
+""")
+    return s
+
+
+@case
+def Clash_toggle_repaints():
+    # The player's real path: click a Use button in the open window, let a frame pass, and the
+    # picked side's button (and only it) wears the gradient; click the other, and it moves.
+    # Both a declared rival row and a provided row (Addon Skins' kind).
+    s = clash_state()
+    s.run(r"""
+local ns = NS_TestAddon
+PROV = { daylight = true }
+ns.Clash.Provide("TestAddon", function()
+	return { { id = "p1", addon = "RivalAddon", label = "Repair", ours = "Daylight UI",
+		status = PROV.daylight and "ours" or "theirs",
+		use = function(side) PROV.daylight = side == "ours" end } }
+end)
+Login()
+RunTimers(30)
+local note = FindButton(UIParent, GloweyClash.impl.T("NOT_NOW"))
+if note then note:Click() end
+SlashCmdList.GLOWEYHOST("overlaps")
+RunTimers(1)
+local f = GloweyClashWindow
+local T = GloweyClash.impl.T
+local function Btn(label, nth)
+	-- every visible button with these words, in row order (top first)
+	local found = {}
+	local function walk(x, seen)
+		if type(x) ~= "table" or seen[x] then return end
+		seen[x] = true
+		local shown = x.text and x.text.__text or (not x.text and x.__text) or nil
+		if x.__kind == "Button" and x:IsVisible() and shown == label then found[#found + 1] = x end
+		for _, k in ipairs(x.__kids or {}) do walk(k, seen) end
+	end
+	walk(f, {})
+	table.sort(found, function(a, b) return (a.__y or 0) < (b.__y or 0) end)
+	return found[nth or 1], #found
+end
+local function Lit(b) return b ~= nil and b.__picked == true and b.__pick ~= nil and b.__pick:IsShown() and b.__pick:GetTexture() ~= nil end
+local RIV = GloweyClash.impl.Title("RivalAddon")
+local OUR = GloweyClash.impl.Title("TestAddon")
+-- the provided row: Daylight UI picked now
+local pDay, pRiv
+for _, e in ipairs(GloweyClash.impl.Items()) do if e.kind == "provided" then pDay = e end end
+eq(pDay and pDay.status, "ours", "provided row starts on Daylight UI")
+local dayBtn = Btn(T("USE"):format("Daylight UI"))
+ok(Lit(dayBtn), "Use Daylight UI lit at first")
+local rivBtns = {}
+for i = 1, 2 do rivBtns[i] = Btn(T("USE"):format(RIV), i) end
+-- click Use <rival> on the provided row: find which of the two Use <rival> buttons sits on that row
+local pr = dayBtn and dayBtn.__y
+local provRiv
+for i = 1, 2 do if rivBtns[i] and pr and rivBtns[i].__y == pr then provRiv = rivBtns[i] end end
+ok(provRiv ~= nil, "the provided row's Use " .. RIV)
+ok(provRiv and not Lit(provRiv), "not lit before the click")
+if provRiv then provRiv:Click() end
+RunTimers(1)
+eq(PROV.daylight, false, "the click picked the rival")
+local dayAfter = Btn(T("USE"):format("Daylight UI"))
+local provRivAfter
+for i = 1, 2 do local b = Btn(T("USE"):format(RIV), i) if b and dayAfter and b.__y == dayAfter.__y then provRivAfter = b end end
+ok(provRivAfter and Lit(provRivAfter), "after the click: Use " .. RIV .. " lit")
+ok(dayAfter and not Lit(dayAfter), "after the click: Use Daylight UI not lit")
+if dayAfter then dayAfter:Click() end
+RunTimers(1)
+eq(PROV.daylight, true, "clicked back")
+local dayBack = Btn(T("USE"):format("Daylight UI"))
+ok(Lit(dayBack), "back: Use Daylight UI lit again")
+-- the declared rival row: Use <ours> then Use <rival>
+local ourBtn = Btn(T("USE"):format(OUR))
+if ourBtn then ourBtn:Click() end
+RunTimers(1)
+ourBtn = Btn(T("USE"):format(OUR))
+ok(Lit(ourBtn), "rival row: Use " .. OUR .. " lit after its click")
+local rb
+for i = 1, 2 do local b = Btn(T("USE"):format(RIV), i) if b and ourBtn and b.__y == ourBtn.__y then rb = b end end
+ok(rb and not Lit(rb), "rival row: Use " .. RIV .. " not lit")
+if rb then rb:Click() end
+RunTimers(1)
+ourBtn = Btn(T("USE"):format(OUR))
+for i = 1, 2 do local b = Btn(T("USE"):format(RIV), i) if b and ourBtn and b.__y == ourBtn.__y then rb = b end end
+ok(rb and Lit(rb), "rival row: Use " .. RIV .. " lit after its click")
+ok(ourBtn and not Lit(ourBtn), "rival row: Use " .. OUR .. " no longer lit")
+""")
+    return s
+
+
+@case
+def Clash_reapply_at_login():
+    # A pick of "ours" keeps their switch off at the next login (the addon put it back on).
+    s = clash_state(r"""
+TestAddonDB = { clash = { picks = { ["rival:TestAddon:job:RivalAddon"] = "ours" } } }
+""")
+    s.run(r"""
+Login()
+RunTimers(30)
+eq(RIVAL.on, false, "taken again at login")
+""")
+    return s
+
+
+@case
+def Clash_touches():
+    s = clash_state(r"""
+STACK = nil
+STACKS = 0
+debugstack = function() STACKS = STACKS + 1 return STACK end
+TestAddonFrame = CreateFrame("Frame", "TestAddonFrame", UIParent)
+Prot = CreateFrame("Frame", "TestAddonProtected", UIParent)
+Prot.IsProtected = function() return true, true end
+""")
+    s.run(r"""
+GloweyClash.state.features[1].frames = { "TestAddonFrame", "TestAddonProtected" }
+Login()
+RunTimers(1)
+local OURS_LINE = "[Interface/AddOns/TestAddon/Libs/GloweyLib/Clash.lua]:10: in function <...>\n[C]: in function 'SetPoint'\n"
+STACK = OURS_LINE .. "[Interface/AddOns/TestAddon/Core.lua]:5: in function 'Place'\n[Interface/AddOns/Other/x.lua]:9: in function\n"
+TestAddonFrame:SetPoint("CENTER")
+STACK = OURS_LINE .. "[Interface/AddOns/DaylightUI/Movers.lua]:130: in function 'Apply'\n"
+TestAddonFrame:SetPoint("CENTER")
+STACK = OURS_LINE .. "[Interface/AddOns/Blizzard_UIParent/UIParent.lua]:22: in function\n"
+TestAddonFrame:Hide()
+STACK = OURS_LINE .. '[string "/run TestAddonFrame:Hide()"]:1: in main chunk\n'
+TestAddonFrame:Hide()
+eq(#Rows("touch"), 0, "ours, Daylight UI's, the game's and a macro's are let be")
+NOW = NOW + 2
+STACK = OURS_LINE .. "(tail call): ?\n[Interface/AddOns/Mover/Mover.lua]:44: in function 'Grab'\n"
+TestAddonFrame:SetPoint("TOP")
+TestAddonFrame:ClearAllPoints()
+local t = Rows("touch")
+eq(#t, 1, "one row for SetPoint and ClearAllPoints")
+eq(t[1] and t[1].addon, "Mover", "the caller's folder")
+eq(t[1] and t[1].site, "Mover/Mover.lua:44", "where")
+NOW = NOW + 2
+local before = STACKS
+for _ = 1, 30 do TestAddonFrame:SetAlpha(0.5) end
+eq(STACKS - before, GloweyClash.impl.BUDGET, "a frame's stack read BUDGET times a second")
+eq(#Rows("touch"), 2, "and its fade noted once")
+NOW = NOW + 2
+InCombatLockdown = function() return true end
+before = STACKS
+TestAddonFrame:SetScale(2)
+eq(STACKS, before, "no stack read in a fight")
+InCombatLockdown = function() return false end
+eq(GloweyClash.state.hooked[Prot], false, "a protected frame is never hooked")
+ok(rawget(Prot, "SetPoint") == nil, "its methods are its own")
+issecretvalue = function(v) return v == STACK end
+NOW = NOW + 2
+STACK = OURS_LINE .. "[Interface/AddOns/Sneaky/s.lua]:1: in function\n"
+TestAddonFrame:SetParent(UIParent)
+issecretvalue = nil
+eq(#Rows("touch"), 2, "a secret stack names nobody")
+local what = GloweyClash.impl.Words(t[1])
+ok(type(what) == "string" and what:find("The Job", 1, true), "the row's words name the frame")
+""")
+    return s
+
+
+@case
+def Clash_commands_and_keys():
+    s = clash_state(r"""
+SLASH_TESTADDON1 = "/test"
+SLASH_TESTADDON2 = "/tst"
+SlashCmdList.TESTADDON = function() end
+SLASH_OTHERTHING1 = "/TEST"
+SlashCmdList.OTHERTHING = function() end
+SLASH_GLOWEYHOST_TST1 = "/tst"
+-- The chat box has read the list once (Blizzard_ChatFrameBase ChatFrameUtil.lua ImportListToHash):
+-- each entry moved into the list's proxy, the list emptied, the hash written (OtherThing's last).
+SLASH_PROXY = {}
+for k, v in pairs(SlashCmdList) do SLASH_PROXY[k] = v end
+for k in pairs(SLASH_PROXY) do SlashCmdList[k] = nil end
+setmetatable(SlashCmdList, { __index = SLASH_PROXY })
+hash_SlashCmdList = { ["/TEST"] = SLASH_PROXY.OTHERTHING, ["/TST"] = SLASH_PROXY.TESTADDON }
+LOADED_ADDONS = { OtherThing = true }
+C_AddOns.GetNumAddOns = function() return 2 end
+C_AddOns.GetAddOnInfo = function(i) return ({ "TestAddon", "OtherThing" })[i] end
+GetBindingKey = function(action) if action == "CLICK TestAddonButton:LeftButton" then return "F", "G" end end
+GetBindingAction = function(key, override)
+	if key == "F" and override then return "SOMEONE_ELSES" end
+	if key == "G" then return "CLICK DaylightEssentialsHaloButton2:LeftButton" end
+	return "CLICK TestAddonButton:LeftButton"
+end
+""")
+    s.run(r"""
+LOADED_ADDONS.OtherThing = true
+Login()
+RunTimers(30)
+local sl = Rows("slash")
+eq(#sl, 1, "one command shared with another addon (our own keys and Host's aren't others)")
+eq(sl[1] and sl[1].cmd, "/test", "the command")
+eq(sl[1] and sl[1].addon, "OtherThing", "the addon guessed from its key")
+eq(GloweyClash.impl.SlashWinner("/test", "TESTADDON", "OTHERTHING"), "theirs", "the chat box runs theirs")
+local _, now = GloweyClash.impl.Words(sl[1])
+eq(now, GloweyClash.impl.T("SLASH_THEIRS"):format(sl[1].title, sl[1].ours or GloweyClash.impl.Title("TestAddon")),
+	"and says so, naming both addons")
+ok(not tostring(now):find("other addon", 1, true), "no 'the other addon': its name instead")
+local k = Rows("key")
+eq(#k, 1, "one key held by another addon's override (our own Halo's isn't)")
+eq(k[1] and k[1].key, "F", "the key")
+eq(k[1] and k[1].title, GloweyClash.impl.T("ANOTHER"), "nobody to name")
+""")
+    return s
+
+
+@case
+def Clash_slash_winner_waiting():
+    # A command added after the chat box last read SlashCmdList is still in the list itself; the next
+    # command typed writes it into hash_SlashCmdList over the one there (ImportListToHash), so it
+    # wins. Both waiting: the game's pairs() order picks (nil). Emulated here: Import() below.
+    s = clash_state(r"""
+SLASH_PROXY = {}
+setmetatable(SlashCmdList, { __index = SLASH_PROXY })
+hash_SlashCmdList = {}
+function Import()
+	for k, v in pairs(SlashCmdList) do
+		local i = 1
+		while _G["SLASH_" .. k .. i] do hash_SlashCmdList[_G["SLASH_" .. k .. i]:upper()] = v i = i + 1 end
+		SLASH_PROXY[k] = v
+	end
+	for k in pairs(SLASH_PROXY) do SlashCmdList[k] = nil end
+end
+function Reg(key, cmd) _G["SLASH_" .. key .. "1"] = cmd SlashCmdList[key] = function() RAN = key end end
+function Runs(cmd) RAN = nil Import() local f = hash_SlashCmdList[cmd:upper()] if f then f() end return RAN end
+""")
+    s.run(r"""
+local W = GloweyClash.impl.SlashWinner
+Reg("TESTADDON", "/a") Reg("OTHERA", "/a")
+eq(W("/a", "TESTADDON", "OTHERA"), nil, "both waiting: nobody can tell")
+Reg("TESTADDON", "/b") Runs("/b") Reg("OTHERB", "/b")
+eq(W("/b", "TESTADDON", "OTHERB"), "theirs", "theirs added after ours was read: theirs")
+eq(Runs("/b"), "OTHERB", "and theirs is what runs")
+Reg("OTHERC", "/c") Runs("/c") Reg("TESTADDON", "/c")
+eq(W("/c", "TESTADDON", "OTHERC"), "ours", "ours added after theirs was read: ours")
+eq(Runs("/c"), "TESTADDON", "and ours is what runs")
+Reg("OTHERD", "/d") Reg("TESTADDON", "/d") local won = Runs("/d")
+eq(W("/d", "TESTADDON", "OTHERD"), won == "TESTADDON" and "ours" or "theirs", "both read: the hash says")
+""")
+    return s
+
+
+@case
+def Clash_caller_client_lines():
+    # debugstack lines as this client writes them (the shapes in BugGrabber's saved errors on
+    # Forever 1.60.1: "[Interface/AddOns/<Folder>/<file>.lua]:<n>: in function ...", "[C]: in
+    # function 'X'", "[C]: ?", a binding's code "[TOGGLEWORLDMAP]:1: in function <[string ...]:1>"),
+    # and the older shapes ("Interface\AddOns\...:<n>:", "[string ...]").
+    s = clash_state(r"""
+STACK = nil
+debugstack = function() return STACK end
+""")
+    s.run(r"""
+local C = GloweyClash.impl.Caller
+local NL, BS, Q = string.char(10), string.char(92), string.char(34)
+local function lines(...) return table.concat({ ... }, NL) .. NL end
+local TOP = lines("[Interface/AddOns/TestAddon/Libs/GloweyLib/Clash.lua]:603: in function 'Touched'",
+	"[Interface/AddOns/TestAddon/Libs/GloweyLib/Clash.lua]:640: in function <Interface/AddOns/TestAddon/Libs/GloweyLib/Clash.lua:640>")
+local function caller(...) STACK = TOP .. lines(...) return C() end
+local f, site = caller("[C]: in function 'SetPoint'", "[Interface/AddOns/MoveAnything/MoveAnything.lua]:1234: in function 'Grab'", "[C]: ?")
+eq(f, "MoveAnything", "the client's bracket shape: folder")
+eq(site, "MoveAnything/MoveAnything.lua:1234", "and where")
+f = caller("[C]: ?", "[Interface/AddOns/!BugGrabber/BugGrabber.lua]:554: in function '?'")
+eq(f, "!BugGrabber", "a folder with a mark in its name")
+f = caller("[C]: in function 'SetPoint'", "[Interface/AddOns/Blizzard_MapCanvas/Blizzard_MapCanvas.lua]:331: in function 'AcquirePin'")
+eq(f, nil, "the game's own")
+f = caller("[C]: in function 'Hide'", "[TOGGLEWORLDMAP]:1: in function <[string " .. Q .. "TOGGLEWORLDMAP" .. Q .. "]:1>")
+eq(f, nil, "a key binding's code: nobody")
+f = caller("[C]: in function 'Hide'", "[string " .. Q .. "/run TestAddonFrame:Hide()" .. Q .. "]:1: in main chunk")
+eq(f, nil, "a macro: nobody")
+f = caller("[C]: in function 'Hide'", "[Interface/AddOns/DaylightUI/Movers.lua]:130: in function 'Apply'")
+eq(f, nil, "Daylight UI's: ours")
+f, site = caller("[C]: in function 'SetPoint'", "Interface" .. BS .. "AddOns" .. BS .. "OldMover" .. BS .. "Core.lua:12: in function 'Move'")
+eq(f, "OldMover", "the old shape: folder")
+eq(site, "OldMover/Core.lua:12", "the old shape: where")
+""")
+    return s
+
+
+@case
+def Clash_window():
+    s = clash_state(r"""
+TestAddonFrame = CreateFrame("Frame", "TestAddonFrame", UIParent)
+""")
+    s.run(r"""
+local ns = NS_TestAddon
+Login()
+RunTimers(30)
+local note = FindButton(UIParent, GloweyClash.impl.T("NOT_NOW"))
+if note then note:Click() end
+ok(GloweyHost.state.commands.overlaps ~= nil, "the overlaps command (Host's /glowey overlaps)")
+SlashCmdList.GLOWEYHOST("overlaps")
+RunTimers(1)
+local f = GloweyClashWindow
+ok(f ~= nil and f:IsShown(), "the window is up")
+local R = Rows("rival")[1] or {}
+local OURS = R.ours or GloweyClash.impl.Title("TestAddon")
+local THEIRS = R.title or R.addon or "?"
+local T = GloweyClash.impl.T
+local use = f and FindButton(f, T("USE"):format(OURS))
+ok(use ~= nil, "Use <ours>, by name")
+ok(f and FindButton(f, T("USE"):format(THEIRS)) ~= nil, "Use <theirs>, by name")
+ok(f and FindButton(f, T("SETTINGS"):format(THEIRS)) ~= nil, "<theirs> Settings")
+ok(f and FindButton(f, T("SETTINGS"):format(GloweyClash.impl.Title("TestAddon"))) ~= nil, "<ours> Settings")
+if use then use:Click() end
+RunTimers(1)
+eq(RIVAL.on, false, "its click picked ours")
+GloweyClash.impl.Paint()
+local picked = FindButton(f, T("USE"):format(OURS))
+local other = FindButton(f, T("USE"):format(THEIRS))
+ok(picked and picked.__picked == true and picked.__pick and picked.__pick:IsShown(), "the picked side's button wears the accent gradient")
+ok(picked and picked.__pick and picked.__pick:GetTexture() ~= nil, "with an image under the tint (PaintAccent only tints: no image, nothing drawn)")
+ok(other and not other.__picked and not (other.__pick and other.__pick:IsShown()), "the other side's doesn't")
+ok(picked and picked:IsEnabled(), "and stays clickable, not grayed")
+local theirs = f and FindButton(f, T("SETTINGS"):format(THEIRS))
+if theirs then theirs:Click() end
+eq(OPENED, 1, "their options opened")
+local ign = f and FindButton(f, GloweyClash.impl.T("IGNORE"))
+if ign then ign:Click() end
+RunTimers(1)
+ok(f and FindButton(f, GloweyClash.impl.T("WATCH")) ~= nil, "ignored: Watch Again")
+ok(f and f.thumb ~= nil and f.ctl ~= nil, "a thumb and its control (Host.Grip)")
+for i = 1, 30 do
+	GloweyClash.state.touches["t" .. i] = { id = "touch:x" .. i, kind = "touch", owner = "TestAddon",
+		feature = GloweyClash.state.features[1], addon = "A" .. i, verb = "moved", n = 1 }
+end
+GloweyClash.impl.Paint()
+ok(f and (f.range or 0) > 0, "a range to scroll")
+if f then
+	f.ctl.set(40)
+	eq(f.scroll:GetVerticalScroll(), 40, "the thumb's control scrolls")
+end
+for _, name in ipairs(UISpecialFrames) do local x = _G[name] if x and x:IsShown() then x:Hide() end end
+RunTimers(1)
+ok(f and not f:IsShown(), "Escape closed it")
+local g = ns.ClashGroup()
+eq(g.label, GloweyClash.impl.T("TITLE"), "the options group")
+eq(g.items[2].type, "button", "its button")
+local text = g.items[1].label()
+ok(type(text) == "string" and text ~= "", "its summary")
+g.items[2].func()
+RunTimers(1)
+ok(f and f:IsShown(), "its button opens the window")
+eq(GloweyClash.impl.HubItem("TestAddon").type, "button", "the hub's row")
+for loc, t in pairs(GloweyClash.impl.TEXT) do
+	for key, en in pairs(GloweyClash.impl.TEXT.enUS) do
+		local v = t[key]
+		ok(type(v) == "string" and v ~= "", loc .. " has " .. key)
+		if type(v) == "string" then
+			local a, b = {}, {}
+			for x in en:gmatch("%%[sd]") do a[#a + 1] = x end
+			for x in v:gmatch("%%[sd]") do b[#b + 1] = x end
+			eq(table.concat(b, ","), table.concat(a, ","), loc .. " " .. key .. " placeholders")
+		end
+	end
+end
+""")
+    return s
+
+
+# ---------------------------------------------------------------------------------------------
 # Notices: the one Mastercraft notice for the whole suite
 # ---------------------------------------------------------------------------------------------
 NOTICE_SETUP = r"""
@@ -1477,6 +1942,9 @@ STATE_SETUP = {
                      "eq(O.v, false, 'taken') eq(NS_PluginB.Handover.Give('PluginA', 'v'), true, "
                      "'given under the second copy') eq(O.v, true, 'back')"),
     "Text.lua": ("", "eq(NS_PluginA.Text.Fold('ÀB'), 'àb', 'Fold')"),
+    "Clash.lua": ("PluginADB = {} NS_PluginA.Clash.Declare('PluginA', { id = 'x', label = 'X' })",
+                  "eq(GloweyClash.state.features[1].id, 'x', 'a job declared under the first copy') "
+                  "eq(type(NS_PluginB.Clash.Items()), 'table', 'listed through the second')"),
     "Locale.lua": ("NS_PluginA.Locale.New('PluginA', NS_PluginA, {})",
                    "eq(NS_PluginA.L.Hello, 'Hello', 'L made under the first copy') "
                    "NS_PluginB.Locale.New('PluginB', NS_PluginB, {}) eq(NS_PluginB.Plural(1, '%d a', '%d b'), '1 a', 'Plural')"),
@@ -1539,7 +2007,7 @@ eq(TIMERS, 0, "timers started at load")
 local n = 0 for _, set in pairs(EVENTS_T) do for _ in pairs(set) do n = n + 1 end end
 eq(n, 0, "events registered at load")
 eq(next(NS_GloweyLib), nil, "the dev .toc's GloweyLib binds nothing")
-for _, k in ipairs({ "Locale", "Text", "Items", "Settings", "AH", "Handover" }) do ok(NS_PluginA[k] ~= nil, "ns." .. k .. " bound") end
+for _, k in ipairs({ "Locale", "Text", "Items", "Settings", "AH", "Handover", "Clash" }) do ok(NS_PluginA[k] ~= nil, "ns." .. k .. " bound") end
 """)
     return s
 

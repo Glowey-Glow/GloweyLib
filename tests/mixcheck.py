@@ -20,7 +20,7 @@ import common as C  # noqa: E402
 
 GLOBALS = ["GloweyHost", "GloweyHub", "GloweyUpdate", "GloweyErrorTag", "GloweyGuide", "GloweyTipFallback",
            "GloweyLocale", "GloweyText", "GloweyItems", "GloweySettings", "GloweyAH", "GloweyHandover",
-           "GloweyNotices"]
+           "GloweyNotices", "GloweyClash"]
 
 SETUP = r"""
 SENT = {}

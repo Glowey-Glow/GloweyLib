@@ -32,6 +32,7 @@ MODULES = {
     "AH.lua": "GloweyAH",
     "Handover.lua": "GloweyHandover",
     "Notices.lua": "GloweyNotices",
+    "Clash.lua": "GloweyClash",
 }
 
 

@@ -17,9 +17,10 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 | `Text.lua` | 1 | Letters (CharCount, CutBytes, Fold, UpperFirst), Width, Money, and who: Guid, CharKey; `ns.Text` | `_G.GloweyText` |
 | `Items.lua` | 1 | Waiting for item data (the event only while anything waits), Name, Info; `ns.Items` | `_G.GloweyItems` |
 | `Settings.lua` | 1 | The cached settings reader: `ns.Settings.New(ADDON, DEFAULTS)` | `_G.GloweySettings` |
-| `AH.lua` | 1 | Who uses the Auction House (`Claim` / `Busy`), Daylight UI's Auction House, the house key; `ns.AH` | `_G.GloweyAH` (claims: `_G.GloweyAHBusy`) |
+| `AH.lua` | 2 | Who uses the Auction House (`Claim` / `Busy`), Daylight UI's Auction House, the house key; `ns.AH` | `_G.GloweyAH` (claims: `_G.GloweyAHBusy`) |
 | `Handover.lua` | 1 | Taking another addon's (or Daylight UI's, or a CVar's) setting and giving it back exactly; the ask-once question; `ns.Handover` | `_G.GloweyHandover` |
 | `Notices.lua` | 1 | One notice for the whole suite at login: with Mastercraft loaded, that it was deemed predatory and is no longer supported (popup and chat line, once) | `_G.GloweyNotices` |
+| `Clash.lua` | 1 | Other addons that do our jobs, claim our commands or keys, or move our frames: found at login, one "Overlaps With Other Addons" window with a choice each, a login note when something is new; `ns.Clash`, `ns.ClashGroup()` | `_G.GloweyClash` |
 
 ## How a plugin embeds it
 
@@ -127,6 +128,66 @@ times when it can't show (a bounded wait, never a poll). Replaces Essentials Buf
 :95-227 (duiGave) and :240-266 (AskSelfBy), Fishing Core.lua:2503-2563, Recipes Tips.lua:346-390,
 Gear Overlap.lua:118-266 (its State/Took/Apply), Addon Skins Core.lua:2658-2790 (ns.Handover's
 engine; its Choices.lua window stays) (about 350 lines).
+
+**Clash** (`Clash.lua`). Each plugin declares the jobs it does, in a file of its own loaded last
+(`Clashes.lua`): `ns.Clash.Declare(ADDON, { id, label, page, rivals = { { addon, name, options,
+handover } }, status(addon) -> "ours" | "theirs" | "both" | "none", use(side, addon), frames, slash,
+bindings, check() })`. At login (frames hooked a frame later and at the first
+PLAYER_ENTERING_WORLD; a look at 4 s; the last at 12 s, which also reads the commands with one
+pass over `_G`) and on a later ADDON_LOADED of a listed rival it finds: a rival loaded; another
+`SLASH_<KEY><n>` with the text of one of ours, and which one the chat box runs
+(`hash_SlashCmdList`, or the one still in `SlashCmdList`: added since the chat box last read it, it
+wins at the next command typed); a key of one of our bindings held by another action through an override
+binding (`GetBindingAction(key, true)`); another addon moving, hiding, scaling, reparenting or fading
+a declared frame (a `hooksecurefunc` on that frame's own methods, the direct caller read from
+`debugstack`: ours, Daylight UI's (any `Daylight*` / `Glowey*` folder), the game's and file-less code
+are let be; at most `BUDGET` stacks a second per frame, none in a fight, a secret stack dropped,
+protected frames never hooked). `ns.Clash.Provide(ADDON, fn)` adds ready-made rows (below, Addon
+Skins). The window (`ns.Clash.Open()` / `Toggle()`; `/glowey overlaps` without Daylight UI, `/dui
+overlaps` and a plain `/glowey overlaps` with it; the button `ns.ClashGroup()` puts on a plugin's
+first page; a button on each plugin's row in the hub) lists each row with Use Ours / Use Theirs
+(the plugin's `use`, plus the rival's Handover spec: Take / Give under `clash:<id>:<addon>`), Open
+Our Settings (`ns.Host.OpenOptions(page)`), Open Their Options (the rival's `options`) and Ignore /
+Watch Again; picks wait out a fight (Host.AfterFight). Nothing is switched before a pick; a
+"ours" pick with a Handover spec is taken again at each login. Records: `<Addon>DB.clash` =
+`{ seen, ignored, picks }`, seen and ignored written to every plugin's (one account-wide list),
+picks to the owner's. The login note (the first plugin with `ns.Guide.Note`; else one chat line)
+shows once per login, only for a row not seen at an earlier login. Its words are in the module
+(`I.TEXT`, seven languages, the plugins' `ns.LOCALE`).
+
+Addon Skins joined this way (2026-11-30: its Clashes.lua, the `.toc` line and Options.lua's group line):
+1. `.toc`: `Libs\GloweyLib\Clash.lua` after `Libs\GloweyLib\Notices.lua` (Hub.lua needs nothing:
+   its overview row appears once any plugin carries Clash.lua).
+2. A file loaded after `Core.lua` and `Choices.lua` (say `Clashes.lua`) that hands its hand-overs in
+   as rows, without changing them or its own Choices window:
+
+   ```lua
+   local ADDON, ns = ...
+   if type(ns.Clash) ~= "table" then return end
+   ns.Clash.Provide(ADDON, function()
+       local rows = {}
+       for _, c in ipairs(ns.Conflicts(true)) do
+           rows[#rows + 1] = {
+               id = c.addon .. ":" .. c.item.key, addon = c.addon,
+               label = c.item.label or c.item.key, ours = "Daylight UI",
+               status = c.daylight and "ours" or "theirs",
+               use = function(side) ns.Choose(c.addon, c.item.key, side == "ours") end,
+               page = <the addon's page id on Addon Skins' options>,
+           }
+       end
+       return rows
+   end)
+   ```
+
+   `ns.Conflicts(true)` (Core.lua) lists every live or handed-over conflict with `daylight` = the
+   current pick; `ns.Choose(addon, key, daylight)` is what its Choices window and its per-addon
+   switches call. Its own first-load Choices window stays as it is; DUI's clash box is never read.
+3. `ns.Clash.Declare(ADDON, { id = "skins", label = ..., slash = { <its SlashCmdList keys> },
+   frames = { <its own windows: the status window, Choices> } })` for its commands and windows.
+4. Its first options page: `if ns.ClashGroup then table.insert(pages[1].groups, ns.ClashGroup()) end`
+   beside its UpdateGroup line, if it has one.
+5. Run this repo's `tests/run.py`, the harness (`run.py <repo> standalone --buttons` and `dui`),
+   luacheck and compile51.
 
 **Notices** (`Notices.lua`). In every plugin's .toc, binding nothing in `ns`: the notice the whole
 suite shows once. With Mastercraft loaded, 8 seconds after the first loading screen of a login
