@@ -1782,6 +1782,13 @@ local ign = f and FindButton(f, GloweyClash.impl.T("IGNORE"))
 if ign then ign:Click() end
 RunTimers(1)
 ok(f and FindButton(f, GloweyClash.impl.T("WATCH")) ~= nil, "ignored: Watch Again")
+do
+	local gold = false
+	for _, fs in pairs(f and f.lines or {}) do
+		if fs:IsShown() and tostring(fs:GetText() or ""):find("|cffffd100", 1, true) then gold = true end
+	end
+	ok(not gold, "a hidden row's lines carry no gold")
+end
 ok(f and f.thumb ~= nil and f.ctl ~= nil, "a thumb and its control (Host.Grip)")
 for i = 1, 30 do
 	GloweyClash.state.touches["t" .. i] = { id = "touch:x" .. i, kind = "touch", owner = "TestAddon",

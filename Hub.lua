@@ -11,6 +11,8 @@
 -- be listed before it runs, or a query pasted (or the first two letters typed) finds none of them.
 -- Also MINOR 3: each plugin's overview ends with a button to the "Overlaps With Other Addons" window
 -- (Clash.lua's HubItem) while a plugin carrying Clash.lua is loaded.
+-- MINOR 4: a description with a keyword in gold is searched without its color codes too
+-- (I.PlainSearch, run as each plugin joins).
 --
 -- With Daylight UI loaded and two or more of these plugins joined (loaded with pages), their sections
 -- on the options window's rail fold into one: "Glowey's". Its page list has a row for each
@@ -34,7 +36,7 @@
 -- luacheck: read globals GetNumAddOns GetAddOnMetadata
 
 local ADDON, ns = ...
-local MINOR = 3
+local MINOR = 4
 
 local lib = _G.GloweyHub
 if type(lib) ~= "table" then
@@ -263,6 +265,33 @@ lib.impl = (function()
 		return true
 	end
 
+	-- A description with a keyword in gold ("Then press |cffffd100Lock Windows|r.") is searched with
+	-- its color codes in it (Options/Registry.lua Matches: a find in the lowered text), so a phrase
+	-- across a colored word ("press lock") never matched. The same words without the codes go in
+	-- the row's search words (item.search, which Matches reads too), after any it has.
+	local function Bare(s)
+		return (s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+	end
+	function I.PlainSearch(pages)
+		if type(pages) ~= "table" then return end
+		for _, page in ipairs(pages) do
+			local groups = type(page) == "table" and page.groups
+			for _, group in ipairs(type(groups) == "table" and groups or {}) do
+				local items = type(group) == "table" and group.items
+				for _, item in ipairs(type(items) == "table" and items or {}) do
+					local desc = type(item) == "table" and item.desc
+					local was = type(item) == "table" and item.search
+					if type(desc) == "string" and desc:find("|c", 1, true) and (was == nil or type(was) == "string") then
+						local plain = Bare(desc)
+						if not (was and was:find(plain, 1, true)) then
+							item.search = (was and was ~= "" and was .. " " or "") .. plain
+						end
+					end
+				end
+			end
+		end
+	end
+
 	-- Registers a plugin and its module with Daylight UI (or the plugins' stand-in), folding its
 	-- pages into the hub when that's on. spec: { addon, dui, plugin (RegisterPlugin's table),
 	-- module (RegisterModule's table), words = { open, pages }, hubIcon, hubBlurb, hubDesc }.
@@ -272,6 +301,7 @@ lib.impl = (function()
 		D:RegisterPlugin(addon, spec.plugin)
 		local mod = spec.module
 		local opts = mod.options
+		if type(opts) == "table" then I.PlainSearch(opts.pages) end
 		local real = Dui(D)
 		if real and type(opts) == "table" and type(opts.pages) == "table" and #opts.pages > 0 then
 			if S.active ~= nil then

@@ -159,6 +159,28 @@ def main():
     want = dict(every)
     want["GloweyNew"] = folded(6)
     case("with a .toc-marked 6th plugin", mk() + [("GloweyNew", NEW)], want, 1)
+    # A description with a gold keyword: searched without the color codes too (MINOR 4).
+    import lupa.lua51 as l51
+    L = l51.LuaRuntime(unpack_returned_tuples=True)
+    L.execute(FAKE)
+    ns = L.eval("{}")
+    L.eval("function(s, n) return assert(loadstring(s, n)) end")(src(NEW), "@DaylightEssentials/Hub.lua")("DaylightEssentials", ns)
+    got = L.eval("""function(ns)
+      local gold = { type = "toggle", key = "a", label = "A", desc = "Then press |cffffd100Lock Windows|r.\\n|cffffd100On|r: shown." }
+      local both = { type = "toggle", key = "b", label = "B", desc = "Click |cffffd100Lock|r.", search = "paging" }
+      local plain = { type = "toggle", key = "c", label = "C", desc = "No color here." }
+      ns.Hub.Join({ addon = "DaylightEssentials", dui = DaylightUI, plugin = { title = "E" },
+        module = { options = { pages = { { id = "main", label = "Main", groups = { { items = { gold, both, plain } } } } } } },
+        words = { open = "Open", pages = "Pages" } })
+      return tostring(gold.search) .. "|" .. tostring(both.search) .. "|" .. tostring(plain.search)
+    end""")(ns)
+    want = "Then press Lock Windows.\nOn: shown.|paging Click Lock.|nil"
+    if got == want:
+        print("ok   a gold keyword's description searched as plain text")
+    else:
+        print("FAIL a gold keyword's description searched as plain text")
+        print("     - got %r, want %r" % (got, want))
+        bad += 1
     print("%s" % ("all hub checks passed" if not bad else "%d hub checks failed" % bad))
     return 1 if bad else 0
 

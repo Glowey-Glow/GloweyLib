@@ -77,6 +77,7 @@
 -- MINOR 3: the words cut to the facts (the 2026-12-02 concise rule), and a line's keywords (the
 -- buttons a step names, the command, the key, the job, who does it now) in the game's gold
 -- (I.Pop, I.Btn), never inside a language's text. Ignore reads "Hide It", its undo "Show Again".
+-- MINOR 4: a hidden row's line drops its gold (I.Plain): the row is dimmed whole.
 -- Shared (MINOR 1): one global, _G.GloweyClash; the copy with the highest MINOR provides the code
 -- (lib.impl), called at the time of each call. One frame for every plugin, made at the first
 -- Declare. Nothing else at load.
@@ -86,7 +87,7 @@
 -- luacheck: read globals GetBindingAction GetBindingText DEFAULT_CHAT_FRAME UISpecialFrames CreateColor GameTooltip
 
 local ADDON, ns = ...
-local MINOR = 3
+local MINOR = 4
 
 local lib = _G.GloweyClash
 if type(lib) ~= "table" then
@@ -218,12 +219,12 @@ lib.impl = (function()
 			NEXT_OFF = "Schalte eines in %s oder %s ab, oder drücke %s.",
 			NEXT_ON = "Schalte es in %s ein.",
 			NEXT_NONE = "Nichts zu tun; %s blendet diese Zeile aus.",
-			NEXT_KEY = "Belege eines in den Tastenbelegungen neu, oder drücke %s.",
+			NEXT_KEY = "Belege eines in der Tastaturbelegung neu, oder drücke %s.",
 			NEXT_KEY_SAME = "Wähle eine andere Taste in %s, oder drücke %s.",
 			NEXT_SLASH = "Für %s nutze %s, oder drücke %s.",
 			NEXT_TOUCH = "Schalte es in %s ab, oder drücke %s.",
 			NOTE_TITLE = "Addons, die sich überschneiden",
-			NOTE_BODY = "Diese Addons überschneiden sich mit Glowey's:\n%s\nNichts geändert. Wähle im Fenster Überschneidungen (%s), wer welche Aufgabe übernimmt.",
+			NOTE_BODY = "Diese Addons überschneiden sich mit denen von Glowey:\n%s\nNichts geändert. Wähle im Fenster Überschneidungen (%s), wer welche Aufgabe übernimmt.",
 			MORE = "und %d weitere",
 			SHOW = "Überschneidungen zeigen",
 			NOT_NOW = "Nicht jetzt",
@@ -232,7 +233,7 @@ lib.impl = (function()
 			NONE = "Keine gefunden.",
 			WINDOW = "Fenster Überschneidungen",
 			OPEN = "Zeigen",
-			DESC = "Addons, die Aufgabe, Befehl oder Taste mit Glowey's Addons teilen oder ihre Fenster bewegen.",
+			DESC = "Addons, die Aufgabe, Befehl oder Taste mit den Addons von Glowey teilen oder ihre Fenster bewegen.",
 			HELP = "Addon-Überschneidungen",
 		},
 		esES = {
@@ -251,7 +252,7 @@ lib.impl = (function()
 			TOUCH_moved = "Mueve la ventana %s de %s.",
 			TOUCH_hid = "Oculta la ventana %s de %s.",
 			TOUCH_scaled = "Cambia el tamaño de la ventana %s de %s.",
-			TOUCH_parent = "Mete la ventana %s de %s en una suya.",
+			TOUCH_parent = "Mete la ventana %s de %s en una propia.",
 			TOUCH_alpha = "Cambia la opacidad de la ventana %s de %s.",
 			NOW_OURS = "Ahora: lo hace %s.",
 			NOW_THEIRS = "Ahora: lo hace %s.",
@@ -273,12 +274,12 @@ lib.impl = (function()
 			NEXT_OFF = "Apaga uno en %s o %s, o pulsa %s.",
 			NEXT_ON = "Actívalo en %s.",
 			NEXT_NONE = "Nada que hacer; %s oculta esta fila.",
-			NEXT_KEY = "Cambia la tecla de uno en los atajos de teclado, o pulsa %s.",
+			NEXT_KEY = "Cambia la tecla de uno en Asignación de teclas, o pulsa %s.",
 			NEXT_KEY_SAME = "Elige otra tecla en %s, o pulsa %s.",
 			NEXT_SLASH = "Para %s, usa %s, o pulsa %s.",
 			NEXT_TOUCH = "Desactívalo en %s, o pulsa %s.",
 			NOTE_TITLE = "Addons que coinciden",
-			NOTE_BODY = "Estos addons coinciden con los de Glowey:\n%s\nNada cambiado. Elige quién hace cada trabajo en la ventana de coincidencias (%s).",
+			NOTE_BODY = "Estos addons coinciden con los de Glowey:\n%s\nNo ha cambiado nada. Elige quién hace cada trabajo en la ventana de coincidencias (%s).",
 			MORE = "y %d más",
 			SHOW = "Ver coincidencias",
 			NOT_NOW = "Ahora no",
@@ -440,7 +441,7 @@ lib.impl = (function()
 			NEXT_NONE = "Делать нечего; %s скрывает строку.",
 			NEXT_KEY = "Переназначьте клавишу одного в настройках клавиш либо нажмите %s.",
 			NEXT_KEY_SAME = "Выберите другую клавишу в %s либо нажмите %s.",
-			NEXT_SLASH = "Для «%s» используйте %s либо нажмите %s.",
+			NEXT_SLASH = "Для «%s» смотрите в %s либо нажмите %s.",
 			NEXT_TOUCH = "Выключите это в %s либо нажмите %s.",
 			NOTE_TITLE = "Пересекающиеся аддоны",
 			NOTE_BODY = "Эти аддоны пересекаются с аддонами Glowey:\n%s\nНичего не изменено. Выберите, кто делает каждую работу, в окне пересечений (%s).",
@@ -495,7 +496,7 @@ lib.impl = (function()
 			NEXT_NONE = "无需操作；按%s隐藏此行。",
 			NEXT_KEY = "在按键设置中给其中一个换键，或按%s。",
 			NEXT_KEY_SAME = "在%s中选另一个按键，或按%s。",
-			NEXT_SLASH = "要使用 %s，用%s，或按%s。",
+			NEXT_SLASH = "%s：用%s，或按%s。",
 			NEXT_TOUCH = "在%s中关闭，或按%s。",
 			NOTE_TITLE = "重叠的插件",
 			NOTE_BODY = "这些插件与 Glowey 的插件重叠：\n%s\n没有做任何改动。请在重叠窗口（%s）中选择每项工作由谁来做。",
@@ -593,6 +594,11 @@ lib.impl = (function()
 	function I.Pop(text) return "|cffffd100" .. tostring(text) .. "|r" end
 	function I.Btn(text) return I.Pop(F("BTN", text)) end
 	local Pop, Btn = I.Pop, I.Btn
+	-- The same line without its gold: a hidden row is dimmed whole (MINOR 4).
+	function I.Plain(text)
+		if type(text) ~= "string" then return text end
+		return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+	end
 
 	-- -----------------------------------------------------------------------------------------
 	-- Who's who
@@ -1713,7 +1719,7 @@ lib.impl = (function()
 				nsite = nsite + 1
 				I.SiteStrip(f, nsite, titleFs, titleY, site, e.title)
 			end
-			Put("small", what, e.ignored and "OFF" or "TEXT")
+			Put("small", e.ignored and I.Plain(what) or what, e.ignored and "OFF" or "TEXT")
 			-- (A hidden row keeps its first line only: nothing there is acted on.)
 			if not e.ignored then
 				if now then Put("small", now, "LABEL") end
