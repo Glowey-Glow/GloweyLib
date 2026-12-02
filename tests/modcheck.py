@@ -1754,17 +1754,23 @@ local other = FindButton(f, T("USE"):format(THEIRS))
 ok(picked and picked.__picked == true and picked.__pick and picked.__pick:IsShown(), "the picked side's button wears the accent gradient")
 ok(picked and picked.__pick and picked.__pick:GetTexture() ~= nil, "with an image under the tint (PaintAccent only tints: no image, nothing drawn)")
 do
-	-- (Filled as Daylight UI's picked chips are: left to right, at 0.9. It was drawn bottom to top at
-	-- 0.6, which ran the gradient the other way from every other accent fill.)
-	local got
+	-- (Always the Daylight gradient, blue to pink, left to right at 0.9, whatever the player's accent
+	-- or gradient setting: it was the player's accent, which with gradients off was a flat gray.)
+	local got, accentAsked
+	local tex = picked and picked.__pick
 	local A = f.p and f.p.API
-	if A then
-		local was = A.PaintAccent
-		A.PaintAccent = function(tex, alpha, orientation) got = { alpha, orientation } return true end
-		GloweyClash.impl.Paint()
-		A.PaintAccent = was
-	end
-	ok(got and got[1] == 0.9 and got[2] == nil, "the picked fill runs left to right at 0.9, as Daylight UI's chips: " .. tostring(got and got[1]) .. " " .. tostring(got and got[2]))
+	local was = A and A.PaintAccent
+	if A then A.PaintAccent = function() accentAsked = true return true end end
+	if tex then rawset(tex, "SetGradient", function(self, o, lo, hi) got = { o, lo, hi } end) end
+	local cc = rawget(_G, "CreateColor")
+	if not cc then _G.CreateColor = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end end
+	GloweyClash.impl.Paint()
+	if not cc then _G.CreateColor = nil end
+	if A then A.PaintAccent = was end
+	local function near(c, r, g, b, a) return c and math.abs(c.r - r) < 0.002 and math.abs(c.g - g) < 0.002 and math.abs(c.b - b) < 0.002 and math.abs(c.a - a) < 0.002 end
+	ok(got and got[1] == "HORIZONTAL", "the picked fill runs left to right: " .. tostring(got and got[1]))
+	ok(got and near(got[2], 0.118, 0.565, 1, 0.9) and near(got[3], 0.902, 0.353, 0.447, 0.9), "from Daylight blue to pink, at 0.9")
+	ok(not accentAsked, "whatever the player's accent: it isn't asked")
 end
 ok(other and not other.__picked and not (other.__pick and other.__pick:IsShown()), "the other side's doesn't")
 ok(picked and picked:IsEnabled(), "and stays clickable, not grayed")

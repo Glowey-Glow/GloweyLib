@@ -1497,14 +1497,17 @@ lib.impl = (function()
 		return f
 	end
 
-	-- The side picked now, shown on its Use button: Daylight UI's accent behind the words, filled
-	-- as its own picked chips are (API.PaintAccent, 1.18: the player's gradient left to right, else
-	-- their one color, at 0.9; Options/Widgets.lua W.Chip), the words in full white. Without that
-	-- call (Host's look, an older Daylight UI) the accent color, flat. The button stays clickable: picking the side
+	-- The side picked now, shown on its Use button: always the Daylight gradient behind the words,
+	-- blue to pink, left to right, at 0.9 (Daylight UI's Style.GRADIENT_SHAPE, as its picked chips
+	-- fill), whatever accent or gradient setting the player has: the author's pick, so every
+	-- Overlaps window reads the same. The words in full white. A client without SetGradient: its
+	-- middle purple, flat. The button stays clickable: picking the side
 	-- already picked only puts it in place again.
 	local PICK_ALPHA = 0.9
-	I.PICK_ALPHA = PICK_ALPHA
-	local function Picked(p, b, on)
+	local PICK_LEFT, PICK_RIGHT = { 0.118, 0.565, 1 }, { 0.902, 0.353, 0.447 }   -- #1e90ff, #e65a72
+	local PICK_MID = { 0.635, 0.369, 0.780 }                                     -- #a25ec7
+	I.PICK_ALPHA, I.PICK_LEFT, I.PICK_RIGHT = PICK_ALPHA, PICK_LEFT, PICK_RIGHT
+	local function Picked(_, b, on)
 		local t = b.__pick
 		if on and not t then
 			t = b:CreateTexture(nil, "BACKGROUND", nil, 7)
@@ -1517,16 +1520,12 @@ lib.impl = (function()
 		if on then t:SetTexture("Interface\\Buttons\\WHITE8X8") end
 		local fs = (type(b.text) == "table" and b.text) or (type(b.GetFontString) == "function" and b:GetFontString()) or nil
 		if on then
-			local A = p.API
-			local painted = type(A) == "table" and type(A.PaintAccent) == "function"
-				and pcall(A.PaintAccent, t, PICK_ALPHA)
-			if not painted then
-				local r, g, bl = 1, 0.82, 0.3
-				if type(A) == "table" and type(A.Accent) == "function" then
-					local ok, ar, ag, ab = pcall(A.Accent)
-					if ok and type(ar) == "number" then r, g, bl = ar, ag, ab end
-				end
-				t:SetVertexColor(r, g, bl, PICK_ALPHA)
+			if type(t.SetGradient) == "function" and type(CreateColor) == "function" then
+				local a, z = PICK_LEFT, PICK_RIGHT
+				t:SetVertexColor(1, 1, 1, PICK_ALPHA)
+				t:SetGradient("HORIZONTAL", CreateColor(a[1], a[2], a[3], PICK_ALPHA), CreateColor(z[1], z[2], z[3], PICK_ALPHA))
+			else
+				t:SetVertexColor(PICK_MID[1], PICK_MID[2], PICK_MID[3], PICK_ALPHA)
 			end
 			t:Show()
 			if fs then
