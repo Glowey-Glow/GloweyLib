@@ -147,8 +147,9 @@ Skins). The window (`ns.Clash.Open()` / `Toggle()`; `/glowey overlaps` without D
 overlaps` and a plain `/glowey overlaps` with it; the button `ns.ClashGroup()` puts on a plugin's
 first page; a button on each plugin's row in the hub) lists each row with Use Ours / Use Theirs
 (the plugin's `use`, plus the rival's Handover spec: Take / Give under `clash:<id>:<addon>`), Open
-Our Settings (`ns.Host.OpenOptions(page)`), Open Their Options (the rival's `options`) and It's
-Fine, Hide It / Show It Again (MINOR 2; the "Hidden" section). Each row ends with one step naming
+Our Settings (`ns.Host.OpenOptions(page)`), Open Their Options (the rival's `options`) and Hide
+It / Show Again (MINOR 3; the "Hidden" section). A line's keywords (the buttons a step names, the
+command, the key, the job, who does it now) are in the game's gold (`I.Pop`, `I.Btn`, MINOR 3). Each row ends with one step naming
 only the buttons it has (`I.Next`); where a frame was touched is a tooltip on the row's name; a key
 held by another addon's own binding is named as the Key Bindings list names it, its owner guessed
 from the button's name (`I.Guess`). Picks wait out a fight (Host.AfterFight). Nothing is switched before a pick; a

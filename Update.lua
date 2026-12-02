@@ -4,7 +4,8 @@
 -- Hearing a newer one, it says so once a session in chat (MINOR 2: one gold line for all the
 -- plugins with news heard within WAIT seconds, each named with its new version and yours, in the
 -- library's own words: I.TEXT); hearing an older one, it answers with its
--- own a moment later, so the news gets round. "Tell Me When a Newer Version Is Out" (on the
+-- own a moment later, so the news gets round. MINOR 3: the line's words cut to the facts ("Newer
+-- version: ..."). "Tell Me When a Newer Version Is Out" (on the
 -- plugin's first options page: ns.UpdateGroup()) turns it off: then nothing is sent or heard. The
 -- switch is the plugin's own saved variables, <Addon>DB.updateCheck (false = off).
 -- A copy run from its source folder (its version still "@project-version@") stays quiet.
@@ -24,7 +25,7 @@
 -- luacheck: read globals IsInRaid IsInGroup IsInGuild InCombatLockdown GetTime C_Timer CreateFrame
 
 local ADDON, ns = ...
-local MINOR = 2
+local MINOR = 3
 
 local lib = _G.GloweyUpdate
 if type(lib) ~= "table" then
@@ -155,26 +156,26 @@ lib.impl = (function()
 	I.GOLD = "|cfff2b852"
 	I.WHITE = "|cffffffff"
 	I.TEXT = {
-		enUS = { ONE = "A newer version is out: %s. Update in CurseForge or WowUp.",
-			MANY = "Newer versions are out: %s. Update in CurseForge or WowUp.",
+		enUS = { ONE = "Newer version: %s. Update in CurseForge or WowUp.",
+			MANY = "Newer versions: %s. Update in CurseForge or WowUp.",
 			EACH = "%s %s (you have %s)", SEP = ", " },
-		deDE = { ONE = "Eine neuere Version ist da: %s. Aktualisieren über CurseForge oder WowUp.",
-			MANY = "Neuere Versionen sind da: %s. Aktualisieren über CurseForge oder WowUp.",
+		deDE = { ONE = "Neuere Version: %s. Aktualisieren über CurseForge oder WowUp.",
+			MANY = "Neuere Versionen: %s. Aktualisieren über CurseForge oder WowUp.",
 			EACH = "%s %s (du hast %s)", SEP = ", " },
-		esES = { ONE = "Hay una versión más nueva: %s. Actualiza con CurseForge o WowUp.",
-			MANY = "Hay versiones más nuevas: %s. Actualiza con CurseForge o WowUp.",
+		esES = { ONE = "Versión más nueva: %s. Actualiza con CurseForge o WowUp.",
+			MANY = "Versiones más nuevas: %s. Actualiza con CurseForge o WowUp.",
 			EACH = "%s %s (tienes %s)", SEP = ", " },
-		frFR = { ONE = "Une nouvelle version est sortie : %s. Mettez à jour via CurseForge ou WowUp.",
-			MANY = "De nouvelles versions sont sorties : %s. Mettez à jour via CurseForge ou WowUp.",
+		frFR = { ONE = "Nouvelle version : %s. Mettez à jour via CurseForge ou WowUp.",
+			MANY = "Nouvelles versions : %s. Mettez à jour via CurseForge ou WowUp.",
 			EACH = "%s %s (vous avez %s)", SEP = ", " },
-		koKR = { ONE = "새 버전이 나왔습니다: %s. CurseForge 또는 WowUp으로 업데이트하세요.",
-			MANY = "새 버전들이 나왔습니다: %s. CurseForge 또는 WowUp으로 업데이트하세요.",
+		koKR = { ONE = "새 버전: %s. CurseForge 또는 WowUp으로 업데이트하세요.",
+			MANY = "새 버전들: %s. CurseForge 또는 WowUp으로 업데이트하세요.",
 			EACH = "%s %s (현재 %s)", SEP = ", " },
-		ruRU = { ONE = "Вышла новая версия: %s. Обновите через CurseForge или WowUp.",
-			MANY = "Вышли новые версии: %s. Обновите через CurseForge или WowUp.",
+		ruRU = { ONE = "Новая версия: %s. Обновите через CurseForge или WowUp.",
+			MANY = "Новые версии: %s. Обновите через CurseForge или WowUp.",
 			EACH = "%s %s (у вас %s)", SEP = ", " },
-		zhCN = { ONE = "新版本已发布：%s。请通过CurseForge或WowUp更新。",
-			MANY = "多个新版本已发布：%s。请通过CurseForge或WowUp更新。",
+		zhCN = { ONE = "新版本：%s。请通过CurseForge或WowUp更新。",
+			MANY = "多个新版本：%s。请通过CurseForge或WowUp更新。",
 			EACH = "%s %s（你的是 %s）", SEP = "，" },
 	}
 

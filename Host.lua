@@ -37,7 +37,9 @@
 -- it belongs to, never over it (Tip / TipLines use it), and Fighting / AfterFight / PadSafe: the
 -- game's controller calls put off until a fight ends (I.AfterFight); MINOR 15, the standalone look's
 -- words say addons and windows ("Glowey's Addons", "Move Windows": T(key, old) shows the old key's
--- line while a language file has only that), and Grip's grab is 16 px round a 4 px thumb (GRIP_PAD 6).
+-- line while a language file has only that), and Grip's grab is 16 px round a 4 px thumb (GRIP_PAD 6);
+-- MINOR 16, those words cut to the facts (the 2026-12-02 concise rule, T(new, old) again) and a
+-- line's keyword in the game's gold (I.Pop: the lock command, the window's name).
 -- With Daylight UI they use its public API first,
 -- and a few of its inside parts (Motion, Sound, Pad, Win.Feel / Win.Room) only after a type check,
 -- a version check (I.DuiAtLeast) and a pcall, with a fallback of the game's own.
@@ -58,7 +60,7 @@
 -- luacheck: read globals IsMouseButtonDown
 
 local ADDON, ns = ...
-local MINOR = 15
+local MINOR = 16
 
 local lib = _G.GloweyHost
 if type(lib) ~= "table" then
@@ -121,6 +123,9 @@ lib.impl = (function()
 		return type(v) == "string" and v or key
 	end
 	I.T = T
+
+	-- A keyword inside a longer line, in the game's gold (MINOR 16): never inside a language's text.
+	function I.Pop(text) return "|cffffd100" .. tostring(text) .. "|r" end
 
 	function I.Print(msg)
 		if DEFAULT_CHAT_FRAME then DEFAULT_CHAT_FRAME:AddMessage("|cff61a8ffGlowey|r: " .. tostring(msg)) end
@@ -2543,8 +2548,8 @@ lib.impl = (function()
 			end
 			if mv.handle then mv.handle:SetShown(on and not mv.suspended) end
 		end
-		if on then I.Print(T("Drag a window to move it, right-click it to put it back. /glowey lock when done.",
-			"Drag a frame to move it, right-click it to put it back. /glowey lock when done.")) end
+		if on then I.Print(T("Drag a window to move it; right-click resets it. Done: %s.",
+			"Drag a window to move it, right-click it to put it back. /glowey lock when done."):format(I.Pop("/glowey lock"))) end
 		I.Fire("UnlockChanged", on)
 		I.Repaint()
 	end
@@ -2574,8 +2579,8 @@ lib.impl = (function()
 	local GENERAL = { id = "general", groups = {
 		{ items = {
 			{ type = "text", label = function()
-				return T("Daylight UI isn't loaded, so Glowey's addons run on their own. Their settings are here, and their windows use this look.",
-					"Daylight UI isn't loaded, so Glowey's plugins run on their own. Their settings are here, and their windows use this look.")
+				return T("Without Daylight UI, Glowey's addons run on their own: settings here, windows in this look.",
+					"Daylight UI isn't loaded, so Glowey's addons run on their own. Their settings are here, and their windows use this look.")
 			end },
 			-- (With Daylight UI they follow its own Language pick instead: Locales.lua.)
 			{ type = "dropdown", label = "Language",
@@ -2594,8 +2599,8 @@ lib.impl = (function()
 			  fontOf = function(key) return lib.impl.LangFont(key) end,
 			  get = function() return S.general.language or "auto" end,
 			  set = function(v) lib.impl.SetGeneral("language", v ~= "auto" and v or nil) end,
-			  desc = function() return T("The language of the addons' own text. The game's own text, such as spell and item names, stays in your game's language. Shows after a reload.",
-				"The language of the plugins' own text. The game's own text, such as spell and item names, stays in your game's language. Shows after a reload.") end },
+			  desc = function() return T("The addons' own text. Spell and item names stay in the game's language. Takes a reload.",
+				"The language of the addons' own text. The game's own text, such as spell and item names, stays in your game's language. Shows after a reload.") end },
 			{ type = "dropdown", label = "Look",
 			  values = function()
 				local v = { glowey = "Glowey", game = T("Blizzard Style") }
@@ -2609,16 +2614,17 @@ lib.impl = (function()
 			  end,
 			  get = function() return lib.impl.Look() end, set = function(v) lib.impl.SetGeneral("look", v) end,
 			  desc = function()
-				local text = T("How every Glowey window looks: Glowey's own, or Blizzard style.")
+				local text = T("The look of every Glowey window.", "How every Glowey window looks: Glowey's own, or Blizzard style.")
 				if lib.impl.Polestar() then
-					text = text .. " " .. T("Polestar: painted by Polestar in the look picked in Polestar's settings, and changes with it.")
+					text = text .. " " .. T("Polestar: follows the look picked in Polestar's settings.",
+						"Polestar: painted by Polestar in the look picked in Polestar's settings, and changes with it.")
 				end
 				return text
 			  end },
 			{ type = "color", label = "Accent Color", get = function() return Copy(S.general.accent) end,
 			  set = function(v) lib.impl.SetGeneral("accent", v) end,
 			  hidden = function() return lib.impl.Look() ~= "glowey" end,
-			  desc = "The color of the lit edges, switches and headings." },
+			  desc = function() return T("Lit edges, switches and headings.", "The color of the lit edges, switches and headings.") end },
 			{ type = "slider", label = "Window Opacity", min = 0.3, max = 1, step = 0.05, unit = "%",
 			  get = function() return S.general.opacity end, set = function(v) lib.impl.SetGeneral("opacity", v) end,
 			  -- (Glowey's own look's: Blizzard Style is opaque as Blizzard's windows are, Polestar's its own.)
@@ -2627,12 +2633,13 @@ lib.impl = (function()
 			{ type = "toggle", label = "Minimap Icon",
 			  get = function() return not S.general.minimap.hide end,
 			  set = function(v) S.general.minimap.hide = not v or nil; lib.impl.SetGeneral("minimap", S.general.minimap) end,
-			  desc = "A button on the minimap's edge that opens these settings: drag it round the map to move it." },
+			  desc = function() return T("Opens these settings. Drag it along the map's edge to move it.",
+				"A button on the minimap's edge that opens these settings: drag it round the map to move it.") end },
 			{ type = "button", label = function() return T("Move Windows", "Move Frames") end, text = "Unlock",
 			  textFn = function() return S.unlocked and T("Lock") or T("Unlock") end,
 			  func = function() lib.impl.Unlock(not S.unlocked) end,
-			  desc = function() return T("Shows a handle on each window the addons let you move: drag it, or right-click it to put it back. /glowey unlock does the same.",
-				"Shows a handle on each frame the plugins let you move: drag it, or right-click it to put it back. /glowey unlock does the same.") end },
+			  desc = function() return T("A handle on each movable window: drag to move, right-click to reset. Same as /glowey unlock.",
+				"Shows a handle on each window the addons let you move: drag it, or right-click it to put it back. /glowey unlock does the same.") end },
 		} },
 	} }
 
@@ -3353,7 +3360,8 @@ lib.impl = (function()
 		text:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -10)
 		text:SetWidth(560)
 		text:SetWordWrap(true)
-		text:SetText(T("Its settings are in the Glowey's Addons window (/glowey).", "Its settings are in the Glowey's Plugins window (/glowey)."))
+		text:SetText(T("Its settings are in %s (/glowey).", "Its settings are in the Glowey's Addons window (/glowey).")
+			:format(I.Pop(T("Glowey's Addons", "Glowey's Plugins"))))
 		local open = A.Button(p, T("Open Settings"), 26)
 		open:SetWidth(180)
 		open:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -14)

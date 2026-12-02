@@ -47,10 +47,12 @@
 -- current as its copy loads, and keep that impl's code: a newer copy loading later serves only the
 -- shared frame and the plugins after it (README.md, The MINOR rule).
 -- MINOR 2: a step's `key` point (the band under the card's text).
+-- MINOR 3: the options card's and the welcome's words cut to the facts (the 2026-12-02 concise
+-- rule); a reworded line shows the old key's line while a language file has only that (W).
 -- luacheck: read globals CreateFrame UIParent C_Timer InCombatLockdown GetScreenWidth GetScreenHeight
 -- luacheck: read globals geterrorhandler
 
-local MINOR = 2
+local MINOR = 3
 
 local lib = _G.GloweyGuide
 if type(lib) ~= "table" then
@@ -365,6 +367,15 @@ lib.impl = (function()
 	local API = ns.API or (_G.DaylightUI and _G.DaylightUI.API)
 	if not API then return end
 	local L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
+	-- A reworded line (MINOR 3): the new key's line, else the old key's (a language file not yet
+	-- updated keeps its own language), else the new English.
+	local function W(key, old)
+		local v = rawget(L, key)
+		if type(v) == "string" then return v end
+		v = rawget(L, old)
+		if type(v) == "string" then return v end
+		return key
+	end
 
 	local Guide = {}
 	ns.Guide = Guide
@@ -1065,7 +1076,8 @@ lib.impl = (function()
 	-- The welcome's words, and its answers (for the note, and for its page in Daylight UI's setup guide).
 	local function WelcomeBody()
 		local takes = spec.takes and spec.takes() or {}
-		local head = spec.heading or (CanRevert() and L["What it takes over (you can go back any time with Revert in its options):"]
+		local head = spec.heading or (CanRevert() and W("What it takes over (%s in its options undoes it):",
+			"What it takes over (you can go back any time with Revert in its options):"):format(Guide.Pop(L["Revert"]))
 			or L["What It Takes Over:"])
 		return (spec.intro or "") .. "\n\n" .. head .. "\n" .. Bullets(takes)
 	end
@@ -1274,17 +1286,17 @@ lib.impl = (function()
 	function Guide.HelpGroup()
 		local items = {
 			{ type = "button", label = L["Retake Tour"], text = L["Start"],
-			  desc = L["Shows the tour again from its first step."],
+			  desc = W("From the first step.", "Shows the tour again from its first step."),
 			  func = function() StartTour() end },
 			{ type = "button", label = L["What's New"], text = L["Show"],
-			  desc = L["The changes in the latest versions."],
+			  desc = W("Changes in recent versions.", "The changes in the latest versions."),
 			  func = function() Guide.News(true) end },
 		}
 		-- (Hidden while there's nothing to go back to: an addon that isn't loaded.)
 		local r = spec and spec.revert
 		if type(r) == "table" and type(r.label) == "string" and type(r.fn) == "function" then
 			items[#items + 1] = { type = "button", label = r.label, text = r.text or L["Revert"], confirm = true,
-				desc = r.desc or L["Gives back what this plugin took over, as it was before."], func = r.fn,
+				desc = r.desc or W("Restores what this plugin took over.", "Gives back what this plugin took over, as it was before."), func = r.fn,
 				hidden = r.available and function() return not r.available() end or nil }
 		end
 		return { label = L["Help"], items = items }

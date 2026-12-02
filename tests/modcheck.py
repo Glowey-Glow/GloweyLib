@@ -1619,7 +1619,7 @@ eq(sl[1] and sl[1].cmd, "/test", "the command")
 eq(sl[1] and sl[1].addon, "OtherThing", "the addon guessed from its key")
 eq(GloweyClash.impl.SlashWinner("/test", "TESTADDON", "OTHERTHING"), "theirs", "the chat box runs theirs")
 local what, now, step = GloweyClash.impl.Words(sl[1])
-eq(now, GloweyClash.impl.F("SLASH_THEIRS", "/test", sl[1].title, sl[1].ours or GloweyClash.impl.Title("TestAddon")),
+eq(now, GloweyClash.impl.F("SLASH_THEIRS", "/test", GloweyClash.impl.Pop(sl[1].title), sl[1].ours or GloweyClash.impl.Title("TestAddon")),
 	"and says so, naming both addons")
 ok(not tostring(now):find("other addon", 1, true), "no 'the other addon': its name instead")
 ok(tostring(what):find("The Job", 1, true) ~= nil, "the command row names the part it belongs to")
@@ -1631,7 +1631,8 @@ eq(k[1] and k[1].key, "F", "the key")
 eq(k[1] and k[1].title, GloweyClash.impl.T("ANOTHER"), "nobody to name for a binding that isn't a button")
 local kw, _, ks = GloweyClash.impl.Words(k[1])
 ok(not tostring(kw):find("SOMEONE_ELSES", 1, true), "the game's inside name for a binding is never shown")
-eq(ks, GloweyClash.impl.F("NEXT_KEY", GloweyClash.impl.F("BTN", GloweyClash.impl.T("IGNORE"))), "the key step")
+eq(ks, GloweyClash.impl.F("NEXT_KEY", GloweyClash.impl.Btn(GloweyClash.impl.T("IGNORE"))), "the key step")
+ok(tostring(ks):find("|cffffd100", 1, true) ~= nil, "the button it names in gold")
 eq(k[2] and k[2].addon, "Polestar", "a CLICK binding's owner guessed from the button's name")
 eq(k[2] and k[2].title, GloweyClash.impl.Title("Polestar"), "and named in the title")
 local pw = GloweyClash.impl.Words(k[2])
@@ -1639,10 +1640,10 @@ ok(tostring(pw):find("Use quest item", 1, true) ~= nil, "its binding's name from
 ok(not tostring(pw):find("CLICK ", 1, true), "never the action's inside name")
 -- English names ending in "s" take a bare "'".
 local F = GloweyClash.impl.F
-eq(F("OWN", "Glowey's Essentials"), "Glowey's Essentials' own settings", "no Essentials's")
-eq(F("OWN", "Polestar"), "Polestar's own settings", "a name not ending in s keeps 's")
+eq(F("OWN", "Glowey's Essentials"), "Glowey's Essentials' settings", "no Essentials's")
+eq(F("OWN", "Polestar"), "Polestar's settings", "a name not ending in s keeps 's")
 eq(F("SLASH_THEIRS", "/kos", "Kill On Sight", "Glowey's Essentials"),
-	"Now: typing /kos runs Kill On Sight's command, not the one in Glowey's Essentials.", "the command line")
+	"Now: /kos runs Kill On Sight, not Glowey's Essentials.", "the command line")
 """)
     return s
 
@@ -1840,30 +1841,30 @@ local e = Rows("rival")[1]
 local ours, them = e.ours or I.Title("TestAddon"), e.title
 local _, now, step = I.Words(e)
 eq(now, T("NOW_BOTH"), "both: a short Now line")
-eq(step, F("NEXT_PICK", F("BTN", T("USE"):format(ours)), F("BTN", T("USE"):format(them))), "both: pick one with the row's Use buttons")
+eq(step, F("NEXT_PICK", I.Btn(T("USE"):format(ours)), I.Btn(T("USE"):format(them))), "both: pick one with the row's Use buttons")
 I.Use(e, "ours")
 _, now, step = I.Words(Rows("rival")[1])
-eq(step, F("NEXT_SWITCH", them, F("BTN", T("USE"):format(them))), "ours picked: how to let the other do it")
+eq(step, F("NEXT_SWITCH", them, I.Btn(T("USE"):format(them))), "ours picked: how to let the other do it")
 local d = GloweyClash.state.features[1]
 local row = { kind = "rival", owner = "TestAddon", feature = d, rival = d.rivals[1], addon = "RivalAddon", title = them,
 	status = "both", canUse = false }
 _, _, step = I.Words(row)
-eq(step, F("NEXT_OFF", F("BTN", T("SETTINGS"):format(them)), F("BTN", T("SETTINGS"):format(ours)), F("BTN", T("IGNORE"))),
+eq(step, F("NEXT_OFF", I.Btn(T("SETTINGS"):format(them)), I.Btn(T("SETTINGS"):format(ours)), I.Btn(T("IGNORE"))),
 	"no Use pair: turn one off, naming both Settings buttons")
 row.rival = { addon = "RivalAddon" }
 _, _, step = I.Words(row)
-eq(step, F("NEXT_OFF", F("OWN", them), F("BTN", T("SETTINGS"):format(ours)), F("BTN", T("IGNORE"))),
+eq(step, F("NEXT_OFF", F("OWN", them), I.Btn(T("SETTINGS"):format(ours)), I.Btn(T("IGNORE"))),
 	"no settings opener: its own settings, no button named")
 row.status = "theirs"
 _, _, step = I.Words(row)
-eq(step, F("NEXT_NONE", F("BTN", T("IGNORE"))), "the other does it alone: nothing to do")
+eq(step, F("NEXT_NONE", I.Btn(T("IGNORE"))), "the other does it alone: nothing to do")
 GloweyClash.state.touches.x = { id = "touch:x", kind = "touch", owner = "TestAddon", feature = d, addon = "Mover",
 	verb = "moved", site = "Mover/Mover.lua:44", n = 1 }
 I.Items()
 local tw, _, ts, site = I.Words(GloweyClash.state.touches.x)
 ok(tostring(tw):find("window", 1, true) ~= nil, "a touch row says window, not frame")
 eq(site, "Mover/Mover.lua:44", "the site kept for the tooltip")
-eq(ts, F("NEXT_TOUCH", F("OWN", I.Title("Mover")), F("BTN", T("IGNORE"))), "a touch row's step")
+eq(ts, F("NEXT_TOUCH", F("OWN", I.Title("Mover")), I.Btn(T("IGNORE"))), "a touch row's step")
 I.Open()
 local f = GloweyClashWindow
 local siteLine, stepLine = false, false
@@ -1933,6 +1934,37 @@ eq(T("Glowey's Addons", "Glowey's Plugins"), "Плагины Glowey", "only the 
 rawset(NS_TestAddon.L, "Glowey's Addons", "Аддоны Glowey")
 eq(T("Glowey's Addons", "Glowey's Plugins"), "Аддоны Glowey", "the new line once there")
 eq(T("Move Windows", "Move Frames"), "Move Windows", "neither: the new English")
+""")
+    return s
+
+
+@case
+def Guide_words_fall_back():
+    # Guide MINOR 3's reworded options lines: the new English, the old key's line while a language
+    # file has only that.
+    s = State()
+    s.load("Host.lua")
+    s.run(r"""
+NS_TestAddon.L = setmetatable({}, { __index = function(_, k) return k end })
+rawset(NS_TestAddon.L, "The changes in the latest versions.", "Die Änderungen der letzten Versionen.")
+""")
+    s.load("Guide.lua")
+    s.run(r"""
+local ns = NS_TestAddon
+TestAddonDB = {}
+LOADED_ADDONS = { TestAddon = true }
+Fire("ADDON_LOADED", "TestAddon")
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(1)
+ns.Guide.Setup({ name = "Test", db = function() return TestAddonDB end, tour = "t",
+	revert = { label = "Revert It", fn = function() end } })
+local g = ns.Guide.HelpGroup()
+local by = {}
+for _, it in ipairs(g.items) do by[it.label] = it.desc end
+eq(by["Retake Tour"], "From the first step.", "Retake Tour: the new English")
+eq(by["What's New"], "Die Änderungen der letzten Versionen.", "What's New: only the old line, the old line")
+eq(by["Revert It"], "Restores what this plugin took over.", "Revert: the new English")
 """)
     return s
 
@@ -2049,7 +2081,7 @@ RunTimers(GloweyUpdate.impl.WAIT + 1)
 eq(#PRINTS, 1, "one line")
 local line = PRINTS[1] or ""
 local plain = line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-eq(plain, "Newer versions are out: Glowey's Alpha 1.2.0 (you have 1.0.0), Addon Skins 2.5.0 (you have 2.3.4). Update in CurseForge or WowUp.",
+eq(plain, "Newer versions: Glowey's Alpha 1.2.0 (you have 1.0.0), Addon Skins 2.5.0 (you have 2.3.4). Update in CurseForge or WowUp.",
 	"both named, in load order, the highest heard, without the tag")
 eq(line:sub(1, 10), "|cfff2b852", "the line in gold")
 ok(line:find("|cffffffffGlowey's Alpha|cfff2b852", 1, true) ~= nil, "names in white")
@@ -2060,7 +2092,7 @@ Fire("CHAT_MSG_ADDON", S.addons.PluginC.prefix, "V\t1.0.0", "GUILD", "Someone")
 RunTimers(GloweyUpdate.impl.WAIT + 1)
 eq(#PRINTS, 2, "later news: a line of its own")
 local one = (PRINTS[2] or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-eq(one, "A newer version is out: Glowey's Gamma 1.0.0 (you have 0.9.0). Update in CurseForge or WowUp.", "one plugin: the ONE line")
+eq(one, "Newer version: Glowey's Gamma 1.0.0 (you have 0.9.0). Update in CurseForge or WowUp.", "one plugin: the ONE line")
 """)
     return s
 
@@ -2078,7 +2110,7 @@ RunTimers(GloweyUpdate.impl.WAIT + 1)
 eq(#PRINTS, 1, "one line")
 local plain = (PRINTS[1] or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
 ok(not plain:find("Alpha", 1, true), "a plugin with its switch off is never named")
-eq(plain, "Eine neuere Version ist da: Addon Skins 9.0.0 (du hast 2.3.4). Aktualisieren über CurseForge oder WowUp.",
+eq(plain, "Neuere Version: Addon Skins 9.0.0 (du hast 2.3.4). Aktualisieren über CurseForge oder WowUp.",
 	"in the first plugin's language")
 for loc, t in pairs(GloweyUpdate.impl.TEXT) do
 	for key, en in pairs(GloweyUpdate.impl.TEXT.enUS) do
