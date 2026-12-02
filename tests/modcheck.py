@@ -2262,6 +2262,108 @@ DaylightGuides.Other = nil
     return s
 
 
+# A stand-in for Daylight UI's options window as its real code behaves (Options/Panel.lua: Show,
+# Toggle, IsShown; Motion.lua: Vanish fades it out, the window stays shown at full alpha until the
+# fade ends, and IsShown says closed from the fade's start; Show stops the fade). The fade here never
+# ends, as the moment right after a step's close() in the game. "/dui" is Panel.Toggle.
+DUI_PANEL = r"""
+local ns = NS_TestAddon
+ns.standalone = false
+rawset(ns.Host, "standalone", false)
+local frame = CreateFrame("Frame", "DaylightUIOptions", UIParent)
+frame:Hide()
+local P, current = {}, "home"
+DaylightUI = { OptionsPanel = P }
+function P.IsShown() return frame:IsShown() and not frame.vanishing end
+function P.Show(id) current = id or current frame.vanishing = nil frame:SetAlpha(1) frame:Show() end
+function P.Toggle() if P.IsShown() then frame.vanishing = true else P.Show() end end
+function P.Current() return current end
+SlashCmdList.DAYLIGHTUI = function() P.Toggle() end
+PANEL = P
+-- A step on the options (opened by the step, closed by its close() the way the steps do it: Daylight
+-- UI's toggle while they show), then a plain card.
+function OptTour(n)
+	local steps = { { title = "Opt", text = "On the options.", target = function() return LIT end,
+		open = function() ns.Guide.OpenOption("p", "k") end,
+		close = function() if P.IsShown() then P.Toggle() end end } }
+	for i = 2, n do steps[i] = { title = "Card" .. i, text = "A card." } end
+	NEWS[1].tour = steps
+end
+"""
+
+
+@case
+def Guide_news_tour_options_restored():
+    # The options end as they were before the tour, whatever its steps did: a step that closed them
+    # on the last step or on a skip leaves them closed (an engine toggle on the fading window opened
+    # them again); options open before the tour come back on their page.
+    s = news_state()
+    s.run(DUI_PANEL)
+    s.run(r"""
+local ns = NS_TestAddon
+local P = PANEL
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(5)
+Click(Note().main)
+ns.Guide.Close()
+RunTimers(1)
+function Start()
+	ns.Guide.News(true)
+	Click(Note().main)
+	return ns.Guide.Running()
+end
+-- 1. The options step last: Done.
+OptTour(1)
+ok(Start(), "one-step tour runs")
+RunTimers(1)
+ok(P.IsShown(), "its step opened the options")
+eq(P.Current(), "TestAddon.p", "on the plugin's page")
+ns.Guide.Next()
+RunTimers(1)
+eq(ns.Guide.Running(), false, "done")
+eq(P.IsShown(), false, "last step closed the options: they stay closed")
+-- 2. Skipped on the options step.
+OptTour(3)
+ok(Start(), "three-step tour runs")
+RunTimers(1)
+ok(P.IsShown(), "the options open on step 1")
+ns.Guide.Skip()
+RunTimers(1)
+eq(P.IsShown(), false, "skipped on the options step: closed, as before the tour")
+-- 3. A step that left them open (its close() does nothing): closed at the end.
+OptTour(1)
+NEWS[1].tour[1].close = nil
+ok(Start(), "runs again")
+RunTimers(1)
+ns.Guide.Next()
+RunTimers(1)
+eq(P.IsShown(), false, "left open by a step: closed at the end")
+-- 4. Open before the tour, on another page: hidden while it runs, back on that page after (Done and
+-- Skip both).
+for _, how in ipairs({ "Next", "Skip" }) do
+	OptTour(how == "Next" and 1 or 2)
+	P.Show("Other.page")
+	ok(Start(), how .. ": runs over open options")
+	RunTimers(1)
+	ok(P.IsShown(), how .. ": the step's page shows")
+	ns.Guide[how]()
+	RunTimers(1)
+	ok(P.IsShown(), how .. ": the options open again after the tour")
+	eq(P.Current(), "Other.page", how .. ": on the page they were on")
+	P.Toggle()
+	P.Show() P.Toggle()
+	ok(not P.IsShown(), how .. ": test reset")
+end
+-- 5. Guide.CloseOptions on a window already fading out: left to go, never opened again.
+P.Show("x")
+P.Toggle()
+ns.Guide.CloseOptions()
+eq(P.IsShown(), false, "CloseOptions on a fading window: still closed")
+""")
+    return s
+
+
 UPDATE_SETUP = r"""
 PRINTS = {}
 DEFAULT_CHAT_FRAME.AddMessage = function(_, msg) PRINTS[#PRINTS + 1] = tostring(msg) end

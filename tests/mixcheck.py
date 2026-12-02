@@ -196,7 +196,9 @@ def run(mix):
     if any("Hub.lua" in u["new"] or "Hub.lua" in u["old"] for u in uses.values()):
         for nm in names:
             check(nm in members, "%s not a hub member: %s" % (nm, members))
-    new_guides = sum(1 for u in uses.values() if "Guide.lua" in u["new"])
+    # (Addon Skins' guide joins only on Daylight UI, which this fake game has none of: Core.lua sets
+    # ns.ok only with its API, and SkinsGuide.lua stops without it.)
+    new_guides = sum(1 for nm, u in uses.items() if "Guide.lua" in u["new"] and nm != "DaylightAddonSkins")
     check(R.guides == new_guides, "shared guides: %d, want %d" % (R.guides, new_guides))
     check(R.busyType == "table", "DaylightGuides is %s" % R.busyType)
 
