@@ -69,16 +69,21 @@
 -- The library has no locale files: the words are below (I.TEXT), in the language the plugins'
 -- Locales.lua picked (ns.LOCALE), else the game's; esMX reads esES, English for any other.
 --
+-- MINOR 2: every row ends with one plain step naming only the buttons it has (I.Next); a key held
+-- by another addon's own binding names that binding as the Key Bindings list does and its owner
+-- guessed from the button's name (I.Guess); where a frame was touched is a tooltip on the row's
+-- name, not a line; English names ending in "s" take a bare "'" (I.F); Ignore reads "It's Fine,
+-- Hide It" (the section "Hidden", its button "Show It Again"); a 4 px thumb.
 -- Shared (MINOR 1): one global, _G.GloweyClash; the copy with the highest MINOR provides the code
 -- (lib.impl), called at the time of each call. One frame for every plugin, made at the first
 -- Declare. Nothing else at load.
 -- luacheck: globals SlashCmdList
 -- luacheck: read globals C_AddOns C_Timer CreateFrame UIParent GetTime GetLocale InCombatLockdown
 -- luacheck: read globals IsLoggedIn hooksecurefunc debugstack geterrorhandler GetBindingKey
--- luacheck: read globals GetBindingAction GetBindingText DEFAULT_CHAT_FRAME UISpecialFrames CreateColor
+-- luacheck: read globals GetBindingAction GetBindingText DEFAULT_CHAT_FRAME UISpecialFrames CreateColor GameTooltip
 
 local ADDON, ns = ...
-local MINOR = 1
+local MINOR = 2
 
 local lib = _G.GloweyClash
 if type(lib) ~= "table" then
@@ -119,35 +124,48 @@ lib.impl = (function()
 	I.TEXT = {
 		enUS = {
 			TITLE = "Overlaps With Other Addons",
-			INTRO = "Your other addons that do the same job as one of Glowey's addons, use the same command or key, or move their frames. Pick which addon does each job: Glowey's addon is suggested, nothing changes until you pick, and every pick can be changed back here.",
+			INTRO = "Your other addons that do the same job as one of Glowey's addons, use the same command or key, or move their windows. Pick which addon does each job: Glowey's addon is suggested, nothing changes until you pick, and every pick can be changed back here.",
 			EMPTY = "No other addon overlaps with Glowey's addons right now.",
-			IGNORED = "Ignored",
+			IGNORED = "Hidden",
 			ANOTHER = "Another Addon",
-			RIVAL = "Does the same job as %s in %s.",
-			SLASH = "Also claims %s, a command of %s.",
-			SLASH_THEIRS = "Typing it runs %s's command, not %s's.",
-			SLASH_OURS = "Typing it runs %s's command; %s's is never reached.",
-			SLASH_EITHER = "Whether %s's or %s's runs is up to the game.",
-			KEY = "Holds %s, your key for %s, with a binding of its own (%s).",
+			RIVAL = "Also does %s, a job %s does.",
+			SLASH = "Also uses %s, the command for %s in %s.",
+			SLASH_THEIRS = "Now: typing %s runs %s's command, not the one in %s.",
+			SLASH_OURS = "Now: typing %s runs the one in %s; %s's never runs.",
+			SLASH_EITHER = "Now: the game picks which one typing %s runs.",
+			KEY = "Uses %s for %s. %s is also your key for %s in %s.",
 			KEY_SAME = "Uses %s too, the same key as %s in %s.",
-			TOUCH_moved = "Moves the %s frame of %s.",
-			TOUCH_hid = "Hides the %s frame of %s.",
-			TOUCH_scaled = "Changes the size of the %s frame of %s.",
-			TOUCH_parent = "Puts the %s frame of %s inside one of its own.",
-			TOUCH_alpha = "Changes how see-through the %s frame of %s is.",
-			SITE = "Seen at %s.",
+			TOUCH_moved = "Moves the %s window of %s.",
+			TOUCH_hid = "Hides the %s window of %s.",
+			TOUCH_scaled = "Changes the size of the %s window of %s.",
+			TOUCH_parent = "Puts the %s window of %s inside one of its own.",
+			TOUCH_alpha = "Changes how see-through the %s window of %s is.",
 			NOW_OURS = "Now: %s does it.",
 			NOW_THEIRS = "Now: %s does it.",
-			NOW_NONE = "Now: neither %s nor %s does it.",
-			NOW_BOTH = "Now: %s and %s both do it. Pick one with its Use button; if one can't be turned off for you, turn it off in its own settings.",
+			NOW_NONE = "Now: neither does it.",
+			NOW_BOTH = "Now: both do it.",
 			USE = "Use %s",
 			SETTINGS = "%s Settings",
-			IGNORE = "Ignore",
-			WATCH = "Watch Again",
+			IGNORE = "It's Fine, Hide It",
+			WATCH = "Show It Again",
 			AGAIN = "Check Again",
 			CLOSE = "Close",
+			KEY_NONAME = "Uses %s for one of its own buttons. %s is also your key for %s in %s.",
+			SITE_HEAD = "Where It Was Seen",
+			SITE_FOR = "For a bug report to %s's author.",
+			BTN = "%s",
+			OWN = "%s's own settings",
+			NEXT_PICK = "To pick one, press %s or %s.",
+			NEXT_SWITCH = "To let %s do it instead, press %s.",
+			NEXT_OFF = "To stop one, turn it off in %s or in %s, or press %s.",
+			NEXT_ON = "To have one do it, turn it on in %s.",
+			NEXT_NONE = "Nothing to do. Press %s to hide this row.",
+			NEXT_KEY = "To stop it, give one of them another key in the game's Key Bindings, or press %s.",
+			NEXT_KEY_SAME = "To fix it, pick another key in %s, or press %s.",
+			NEXT_SLASH = "To reach %s, use %s, or press %s.",
+			NEXT_TOUCH = "To stop it, turn this off in %s, or press %s.",
 			NOTE_TITLE = "Addons That Overlap",
-			NOTE_BODY = "Some of your addons do the same job as Glowey's addons, or touch their frames:\n%s\nNothing has been changed. Pick who does each job in the Overlaps window (%s).",
+			NOTE_BODY = "Some of your addons do the same job as Glowey's addons, or move their windows:\n%s\nNothing has been changed. Pick who does each job in the Overlaps window (%s).",
 			MORE = "and %d more",
 			SHOW = "Show Overlaps",
 			NOT_NOW = "Not Now",
@@ -156,40 +174,53 @@ lib.impl = (function()
 			NONE = "None found right now.",
 			WINDOW = "Overlaps Window",
 			OPEN = "Show",
-			DESC = "Lists your other addons that do the same job as Glowey's addons, use the same command or key, or move their frames, with a choice for each.",
+			DESC = "Lists your other addons that do the same job as Glowey's addons, use the same command or key, or move their windows, with a choice for each.",
 			HELP = "other addons that overlap with Glowey's",
 		},
 		deDE = {
 			TITLE = "Überschneidungen mit anderen Addons",
 			INTRO = "Deine anderen Addons, die dieselbe Aufgabe wie eines von Glowey's Addons erledigen, denselben Befehl oder dieselbe Taste nutzen oder ihre Fenster bewegen. Wähle, welches Addon welche Aufgabe übernimmt: Glowey's Addon wird vorgeschlagen, nichts ändert sich, bevor du wählst, und jede Wahl lässt sich hier zurücknehmen.",
 			EMPTY = "Im Moment überschneidet sich kein anderes Addon mit Glowey's Addons.",
-			IGNORED = "Ignoriert",
+			IGNORED = "Ausgeblendet",
 			ANOTHER = "Ein anderes Addon",
-			RIVAL = "Erledigt dieselbe Aufgabe wie %s in %s.",
-			SLASH = "Beansprucht auch %s, einen Befehl von %s.",
-			SLASH_THEIRS = "Die Eingabe führt den Befehl von %s aus, nicht den von %s.",
-			SLASH_OURS = "Die Eingabe führt den Befehl von %s aus; der von %s wird nie erreicht.",
-			SLASH_EITHER = "Ob der von %s oder der von %s ausgeführt wird, entscheidet das Spiel.",
-			KEY = "Belegt %s, deine Taste für %s, mit einer eigenen Belegung (%s).",
+			RIVAL = "Erledigt auch %s, eine Aufgabe von %s.",
+			SLASH = "Nutzt auch %s, den Befehl für %s in %s.",
+			SLASH_THEIRS = "Jetzt: %s führt den Befehl von %s aus, nicht den in %s.",
+			SLASH_OURS = "Jetzt: %s führt den in %s aus; der von %s läuft nie.",
+			SLASH_EITHER = "Jetzt: Welcher Befehl bei %s läuft, entscheidet das Spiel.",
+			KEY = "Nutzt %s für %s. %s ist auch deine Taste für %s in %s.",
 			KEY_SAME = "Nutzt ebenfalls %s, dieselbe Taste wie %s in %s.",
 			TOUCH_moved = "Verschiebt das Fenster %s von %s.",
 			TOUCH_hid = "Blendet das Fenster %s von %s aus.",
 			TOUCH_scaled = "Ändert die Größe des Fensters %s von %s.",
 			TOUCH_parent = "Legt das Fenster %s von %s in ein eigenes Fenster.",
 			TOUCH_alpha = "Ändert die Durchsichtigkeit des Fensters %s von %s.",
-			SITE = "Gesehen bei %s.",
 			NOW_OURS = "Jetzt: %s erledigt es.",
 			NOW_THEIRS = "Jetzt: %s erledigt es.",
-			NOW_NONE = "Jetzt: weder %s noch %s erledigt es.",
-			NOW_BOTH = "Jetzt: %s und %s erledigen es beide. Wähle eines mit seiner Nutzen-Taste; lässt sich eines nicht für dich abschalten, schalte es in seinen eigenen Einstellungen ab.",
+			NOW_NONE = "Jetzt: keines erledigt es.",
+			NOW_BOTH = "Jetzt: beide erledigen es.",
 			USE = "%s nutzen",
 			SETTINGS = "Einstellungen von %s",
-			IGNORE = "Ignorieren",
-			WATCH = "Wieder beobachten",
+			IGNORE = "Passt, ausblenden",
+			WATCH = "Wieder zeigen",
 			AGAIN = "Erneut prüfen",
 			CLOSE = "Schließen",
+			KEY_NONAME = "Nutzt %s für eine eigene Schaltfläche. %s ist auch deine Taste für %s in %s.",
+			SITE_HEAD = "Wo es gesehen wurde",
+			SITE_FOR = "Für eine Fehlermeldung an den Autor von %s.",
+			BTN = "„%s“",
+			OWN = "den eigenen Einstellungen von %s",
+			NEXT_PICK = "Zum Wählen drücke %s oder %s.",
+			NEXT_SWITCH = "Soll %s es stattdessen tun, drücke %s.",
+			NEXT_OFF = "Um eines abzuschalten, schalte es in %s oder in %s ab, oder drücke %s.",
+			NEXT_ON = "Damit eines es tut, schalte es in %s ein.",
+			NEXT_NONE = "Nichts zu tun. Drücke %s, um diese Zeile auszublenden.",
+			NEXT_KEY = "Um das zu beheben, gib einem der beiden in den Tastenbelegungen des Spiels eine andere Taste, oder drücke %s.",
+			NEXT_KEY_SAME = "Um das zu beheben, wähle eine andere Taste in %s, oder drücke %s.",
+			NEXT_SLASH = "Um %s zu erreichen, nutze %s, oder drücke %s.",
+			NEXT_TOUCH = "Um das abzustellen, schalte es in %s ab, oder drücke %s.",
 			NOTE_TITLE = "Addons, die sich überschneiden",
-			NOTE_BODY = "Einige deiner Addons erledigen dieselbe Aufgabe wie Glowey's Addons oder greifen in ihre Fenster ein:\n%s\nEs wurde nichts geändert. Wähle im Fenster Überschneidungen (%s), wer welche Aufgabe übernimmt.",
+			NOTE_BODY = "Einige deiner Addons erledigen dieselbe Aufgabe wie Glowey's Addons oder verschieben ihre Fenster:\n%s\nEs wurde nichts geändert. Wähle im Fenster Überschneidungen (%s), wer welche Aufgabe übernimmt.",
 			MORE = "und %d weitere",
 			SHOW = "Überschneidungen zeigen",
 			NOT_NOW = "Nicht jetzt",
@@ -205,33 +236,46 @@ lib.impl = (function()
 			TITLE = "Coincidencias con otros addons",
 			INTRO = "Tus otros addons que hacen el mismo trabajo que uno de los addons de Glowey, usan el mismo comando o tecla, o mueven sus ventanas. Elige qué addon hace cada trabajo: se sugiere el addon de Glowey, nada cambia hasta que eliges y cada elección se puede deshacer aquí.",
 			EMPTY = "Ahora mismo ningún otro addon coincide con los addons de Glowey.",
-			IGNORED = "Ignorados",
+			IGNORED = "Ocultos",
 			ANOTHER = "Otro addon",
-			RIVAL = "Hace el mismo trabajo que %s en %s.",
-			SLASH = "También reclama %s, un comando de %s.",
-			SLASH_THEIRS = "Al escribirlo se ejecuta el comando de %s, no el de %s.",
-			SLASH_OURS = "Al escribirlo se ejecuta el comando de %s; el de %s nunca se alcanza.",
-			SLASH_EITHER = "El juego decide si se ejecuta el de %s o el de %s.",
-			KEY = "Ocupa %s, tu tecla para %s, con un atajo propio (%s).",
+			RIVAL = "También hace %s, un trabajo que hace %s.",
+			SLASH = "También usa %s, el comando de %s en %s.",
+			SLASH_THEIRS = "Ahora: al escribir %s se ejecuta el comando de %s, no el de %s.",
+			SLASH_OURS = "Ahora: al escribir %s se ejecuta el de %s; el de %s nunca se ejecuta.",
+			SLASH_EITHER = "Ahora: el juego decide cuál se ejecuta al escribir %s.",
+			KEY = "Usa %s para %s. %s también es tu tecla para %s en %s.",
 			KEY_SAME = "También usa %s, la misma tecla que %s en %s.",
 			TOUCH_moved = "Mueve la ventana %s de %s.",
 			TOUCH_hid = "Oculta la ventana %s de %s.",
 			TOUCH_scaled = "Cambia el tamaño de la ventana %s de %s.",
 			TOUCH_parent = "Mete la ventana %s de %s dentro de una suya.",
 			TOUCH_alpha = "Cambia la transparencia de la ventana %s de %s.",
-			SITE = "Visto en %s.",
 			NOW_OURS = "Ahora: lo hace %s.",
 			NOW_THEIRS = "Ahora: lo hace %s.",
-			NOW_NONE = "Ahora: no lo hace ni %s ni %s.",
-			NOW_BOTH = "Ahora: %s y %s lo hacen los dos. Elige uno con su botón Usar; si uno no se puede apagar por ti, apágalo en sus propios ajustes.",
+			NOW_NONE = "Ahora: no lo hace ninguno.",
+			NOW_BOTH = "Ahora: lo hacen los dos.",
 			USE = "Usar %s",
 			SETTINGS = "Ajustes de %s",
-			IGNORE = "Ignorar",
-			WATCH = "Vigilar de nuevo",
+			IGNORE = "Está bien, ocultar",
+			WATCH = "Mostrar de nuevo",
 			AGAIN = "Comprobar de nuevo",
 			CLOSE = "Cerrar",
+			KEY_NONAME = "Usa %s para uno de sus propios botones. %s también es tu tecla para %s en %s.",
+			SITE_HEAD = "Dónde se vio",
+			SITE_FOR = "Para un informe de error al autor de %s.",
+			BTN = "«%s»",
+			OWN = "los ajustes propios de %s",
+			NEXT_PICK = "Para elegir uno, pulsa %s o %s.",
+			NEXT_SWITCH = "Para que lo haga %s, pulsa %s.",
+			NEXT_OFF = "Para quitar uno, apágalo en %s o en %s, o pulsa %s.",
+			NEXT_ON = "Para que uno lo haga, actívalo en %s.",
+			NEXT_NONE = "No hay nada que hacer. Pulsa %s para ocultar esta fila.",
+			NEXT_KEY = "Para arreglarlo, da a uno de los dos otra tecla en los atajos de teclado del juego, o pulsa %s.",
+			NEXT_KEY_SAME = "Para arreglarlo, elige otra tecla en %s, o pulsa %s.",
+			NEXT_SLASH = "Para llegar a %s, usa %s, o pulsa %s.",
+			NEXT_TOUCH = "Para evitarlo, desactívalo en %s, o pulsa %s.",
 			NOTE_TITLE = "Addons que coinciden",
-			NOTE_BODY = "Algunos de tus addons hacen el mismo trabajo que los addons de Glowey o tocan sus ventanas:\n%s\nNo se ha cambiado nada. Elige quién hace cada trabajo en la ventana de coincidencias (%s).",
+			NOTE_BODY = "Algunos de tus addons hacen el mismo trabajo que los addons de Glowey o mueven sus ventanas:\n%s\nNo se ha cambiado nada. Elige quién hace cada trabajo en la ventana de coincidencias (%s).",
 			MORE = "y %d más",
 			SHOW = "Ver coincidencias",
 			NOT_NOW = "Ahora no",
@@ -247,33 +291,46 @@ lib.impl = (function()
 			TITLE = "Chevauchements avec d'autres addons",
 			INTRO = "Vos autres addons qui font le même travail qu'un des addons de Glowey, utilisent la même commande ou touche, ou déplacent leurs fenêtres. Choisissez quel addon fait chaque travail : l'addon de Glowey est suggéré, rien ne change avant votre choix, et chaque choix peut être annulé ici.",
 			EMPTY = "Aucun autre addon ne chevauche les addons de Glowey pour le moment.",
-			IGNORED = "Ignorés",
+			IGNORED = "Masqués",
 			ANOTHER = "Un autre addon",
-			RIVAL = "Fait le même travail que %s dans %s.",
-			SLASH = "Revendique aussi %s, une commande de %s.",
-			SLASH_THEIRS = "La saisir lance la commande de %s, pas celle de %s.",
-			SLASH_OURS = "La saisir lance la commande de %s ; celle de %s n'est jamais atteinte.",
-			SLASH_EITHER = "C'est le jeu qui décide si celle de %s ou celle de %s est lancée.",
-			KEY = "Prend %s, votre touche pour %s, avec son propre raccourci (%s).",
+			RIVAL = "Fait aussi %s, un travail que fait %s.",
+			SLASH = "Utilise aussi %s, la commande de %s dans %s.",
+			SLASH_THEIRS = "Maintenant : taper %s lance la commande de %s, pas celle de %s.",
+			SLASH_OURS = "Maintenant : taper %s lance celle de %s ; celle de %s ne se lance jamais.",
+			SLASH_EITHER = "Maintenant : le jeu choisit laquelle est lancée en tapant %s.",
+			KEY = "Utilise %s pour %s. %s est aussi votre touche pour %s dans %s.",
 			KEY_SAME = "Utilise aussi %s, la même touche que %s dans %s.",
 			TOUCH_moved = "Déplace la fenêtre %s de %s.",
 			TOUCH_hid = "Masque la fenêtre %s de %s.",
 			TOUCH_scaled = "Change la taille de la fenêtre %s de %s.",
 			TOUCH_parent = "Place la fenêtre %s de %s dans une des siennes.",
 			TOUCH_alpha = "Change la transparence de la fenêtre %s de %s.",
-			SITE = "Vu à %s.",
 			NOW_OURS = "Maintenant : %s s'en charge.",
 			NOW_THEIRS = "Maintenant : %s s'en charge.",
-			NOW_NONE = "Maintenant : ni %s ni %s ne s'en charge.",
-			NOW_BOTH = "Maintenant : %s et %s s'en chargent tous les deux. Choisissez-en un avec son bouton Utiliser ; si l'un ne peut pas être coupé pour vous, coupez-le dans ses propres réglages.",
+			NOW_NONE = "Maintenant : aucun ne s'en charge.",
+			NOW_BOTH = "Maintenant : les deux s'en chargent.",
 			USE = "Utiliser %s",
 			SETTINGS = "Réglages de %s",
-			IGNORE = "Ignorer",
-			WATCH = "Surveiller à nouveau",
+			IGNORE = "C'est bon, masquer",
+			WATCH = "Afficher à nouveau",
 			AGAIN = "Vérifier à nouveau",
 			CLOSE = "Fermer",
+			KEY_NONAME = "Utilise %s pour un de ses propres boutons. %s est aussi votre touche pour %s dans %s.",
+			SITE_HEAD = "Où cela a été vu",
+			SITE_FOR = "Pour un rapport de bug à l'auteur de %s.",
+			BTN = "« %s »",
+			OWN = "les réglages propres de %s",
+			NEXT_PICK = "Pour en choisir un, appuyez sur %s ou %s.",
+			NEXT_SWITCH = "Pour que %s s'en charge à la place, appuyez sur %s.",
+			NEXT_OFF = "Pour en arrêter un, coupez-le dans %s ou dans %s, ou appuyez sur %s.",
+			NEXT_ON = "Pour que l'un s'en charge, activez-le dans %s.",
+			NEXT_NONE = "Rien à faire. Appuyez sur %s pour masquer cette ligne.",
+			NEXT_KEY = "Pour l'éviter, donnez à l'un des deux une autre touche dans les raccourcis du jeu, ou appuyez sur %s.",
+			NEXT_KEY_SAME = "Pour corriger, choisissez une autre touche dans %s, ou appuyez sur %s.",
+			NEXT_SLASH = "Pour atteindre %s, utilisez %s, ou appuyez sur %s.",
+			NEXT_TOUCH = "Pour l'éviter, désactivez cela dans %s, ou appuyez sur %s.",
 			NOTE_TITLE = "Addons qui se chevauchent",
-			NOTE_BODY = "Certains de vos addons font le même travail que les addons de Glowey, ou touchent à leurs fenêtres :\n%s\nRien n'a été changé. Choisissez qui fait chaque travail dans la fenêtre des chevauchements (%s).",
+			NOTE_BODY = "Certains de vos addons font le même travail que les addons de Glowey, ou déplacent leurs fenêtres :\n%s\nRien n'a été changé. Choisissez qui fait chaque travail dans la fenêtre des chevauchements (%s).",
 			MORE = "et %d de plus",
 			SHOW = "Voir les chevauchements",
 			NOT_NOW = "Pas maintenant",
@@ -289,33 +346,46 @@ lib.impl = (function()
 			TITLE = "다른 애드온과의 중복",
 			INTRO = "Glowey 애드온과 같은 일을 하거나, 같은 명령어나 키를 쓰거나, 그 창을 움직이는 다른 애드온입니다. 각 일을 어느 애드온이 할지 고르세요. Glowey 애드온이 추천되며, 고르기 전에는 아무것도 바뀌지 않고, 모든 선택은 여기서 되돌릴 수 있습니다.",
 			EMPTY = "지금은 Glowey 애드온과 겹치는 다른 애드온이 없습니다.",
-			IGNORED = "무시됨",
+			IGNORED = "숨김",
 			ANOTHER = "다른 애드온",
-			RIVAL = "%s(%s)와 같은 일을 합니다.",
-			SLASH = "%s 명령어(%s)도 사용합니다.",
-			SLASH_THEIRS = "입력하면 %s의 명령어가 실행되고, %s의 명령어는 실행되지 않습니다.",
-			SLASH_OURS = "입력하면 %s의 명령어가 실행되고, %s의 명령어는 실행되지 않습니다.",
-			SLASH_EITHER = "%s와 %s 중 어느 쪽이 실행될지는 게임이 정합니다.",
-			KEY = "%s 키(%s용)를 자체 단축키(%s)로 차지합니다.",
+			RIVAL = "%s도 합니다. %s에서 하는 일입니다.",
+			SLASH = "%s 명령어도 씁니다. %s(%s)의 명령어입니다.",
+			SLASH_THEIRS = "현재: %s 입력 시 %s의 명령어가 실행되고, %s의 명령어는 실행되지 않습니다.",
+			SLASH_OURS = "현재: %s 입력 시 %s의 명령어가 실행되고, %s의 명령어는 실행되지 않습니다.",
+			SLASH_EITHER = "현재: %s 입력 시 어느 쪽이 실행될지는 게임이 정합니다.",
+			KEY = "%s 키를 %s에 씁니다. %s 키는 %s(%s)에 쓰는 키이기도 합니다.",
 			KEY_SAME = "%s 키도 사용합니다. %s(%s)와 같은 키입니다.",
 			TOUCH_moved = "%s 창(%s)을 움직입니다.",
 			TOUCH_hid = "%s 창(%s)을 숨깁니다.",
 			TOUCH_scaled = "%s 창(%s)의 크기를 바꿉니다.",
 			TOUCH_parent = "%s 창(%s)을 자기 창 안에 넣습니다.",
 			TOUCH_alpha = "%s 창(%s)의 투명도를 바꿉니다.",
-			SITE = "발견 위치: %s",
 			NOW_OURS = "현재: %s 담당",
 			NOW_THEIRS = "현재: %s 담당",
-			NOW_NONE = "현재: %s도 %s도 하지 않습니다.",
-			NOW_BOTH = "현재: %s와 %s 둘 다 합니다. 사용 버튼으로 하나를 고르세요. 대신 끌 수 없는 쪽은 그 애드온의 설정에서 끄세요.",
+			NOW_NONE = "현재: 둘 다 하지 않습니다.",
+			NOW_BOTH = "현재: 둘 다 합니다.",
 			USE = "%s 사용",
 			SETTINGS = "%s 설정",
-			IGNORE = "무시",
-			WATCH = "다시 감시",
+			IGNORE = "괜찮음, 숨기기",
+			WATCH = "다시 보이기",
 			AGAIN = "다시 확인",
 			CLOSE = "닫기",
+			KEY_NONAME = "%s 키를 자기 버튼에 씁니다. %s 키는 %s(%s)에 쓰는 키이기도 합니다.",
+			SITE_HEAD = "발견 위치",
+			SITE_FOR = "%s 제작자에게 버그를 알릴 때 쓰세요.",
+			BTN = "'%s'",
+			OWN = "%s 자체 설정",
+			NEXT_PICK = "하나를 고르려면 %s 또는 %s을(를) 누르세요.",
+			NEXT_SWITCH = "%s에게 맡기려면 %s을(를) 누르세요.",
+			NEXT_OFF = "하나를 끄려면 %s 또는 %s에서 끄거나, %s을(를) 누르세요.",
+			NEXT_ON = "하나가 하게 하려면 %s에서 켜세요.",
+			NEXT_NONE = "할 일이 없습니다. 이 줄을 숨기려면 %s을(를) 누르세요.",
+			NEXT_KEY = "해결하려면 게임의 단축키 설정에서 둘 중 하나에 다른 키를 주거나, %s을(를) 누르세요.",
+			NEXT_KEY_SAME = "해결하려면 %s에서 다른 키를 고르거나, %s을(를) 누르세요.",
+			NEXT_SLASH = "%s에 가려면 %s을(를) 쓰거나, %s을(를) 누르세요.",
+			NEXT_TOUCH = "막으려면 %s에서 이것을 끄거나, %s을(를) 누르세요.",
 			NOTE_TITLE = "겹치는 애드온",
-			NOTE_BODY = "일부 애드온이 Glowey 애드온과 같은 일을 하거나 그 창을 건드립니다:\n%s\n아무것도 바뀌지 않았습니다. 중복 창(%s)에서 각 일을 누가 할지 고르세요.",
+			NOTE_BODY = "일부 애드온이 Glowey 애드온과 같은 일을 하거나 그 창을 움직입니다:\n%s\n아무것도 바뀌지 않았습니다. 중복 창(%s)에서 각 일을 누가 할지 고르세요.",
 			MORE = "외 %d개",
 			SHOW = "중복 보기",
 			NOT_NOW = "나중에",
@@ -331,33 +401,46 @@ lib.impl = (function()
 			TITLE = "Пересечения с другими аддонами",
 			INTRO = "Ваши другие аддоны, которые делают то же, что и один из аддонов Glowey, используют ту же команду или клавишу или двигают их окна. Выберите, какой аддон делает каждую работу: предлагается аддон Glowey, ничего не меняется, пока вы не выберете, и любой выбор можно отменить здесь.",
 			EMPTY = "Сейчас ни один другой аддон не пересекается с аддонами Glowey.",
-			IGNORED = "Игнорируемые",
+			IGNORED = "Скрытые",
 			ANOTHER = "Другой аддон",
-			RIVAL = "Делает то же, что %s в %s.",
-			SLASH = "Тоже занимает %s, команду %s.",
-			SLASH_THEIRS = "При вводе выполняется команда %s, а не %s.",
-			SLASH_OURS = "При вводе выполняется команда %s; команда %s не выполняется никогда.",
-			SLASH_EITHER = "Какая выполнится, %s или %s, решает игра.",
-			KEY = "Занимает %s, вашу клавишу для %s, своей привязкой (%s).",
+			RIVAL = "Тоже делает %s — это работа %s.",
+			SLASH = "Тоже использует %s — команду для «%s» в %s.",
+			SLASH_THEIRS = "Сейчас: ввод %s выполняет команду %s, а не команду из %s.",
+			SLASH_OURS = "Сейчас: ввод %s выполняет команду из %s; команда %s не выполняется никогда.",
+			SLASH_EITHER = "Сейчас: какая команда выполнится при вводе %s, решает игра.",
+			KEY = "Использует %s для «%s». %s — это и ваша клавиша для «%s» в %s.",
 			KEY_SAME = "Тоже использует %s, ту же клавишу, что %s в %s.",
 			TOUCH_moved = "Двигает окно %s аддона %s.",
 			TOUCH_hid = "Скрывает окно %s аддона %s.",
 			TOUCH_scaled = "Меняет размер окна %s аддона %s.",
 			TOUCH_parent = "Помещает окно %s аддона %s в своё окно.",
 			TOUCH_alpha = "Меняет прозрачность окна %s аддона %s.",
-			SITE = "Замечено в %s.",
 			NOW_OURS = "Сейчас: это делает %s.",
 			NOW_THEIRS = "Сейчас: это делает %s.",
-			NOW_NONE = "Сейчас: этого не делает ни %s, ни %s.",
-			NOW_BOTH = "Сейчас: это делают и %s, и %s. Выберите одно кнопкой «Использовать»; если одно нельзя выключить за вас, выключите его в его настройках.",
+			NOW_NONE = "Сейчас: этого не делает ни один.",
+			NOW_BOTH = "Сейчас: это делают оба.",
 			USE = "Использовать %s",
 			SETTINGS = "Настройки %s",
-			IGNORE = "Игнорировать",
-			WATCH = "Снова следить",
+			IGNORE = "Всё в порядке, скрыть",
+			WATCH = "Показать снова",
 			AGAIN = "Проверить снова",
 			CLOSE = "Закрыть",
+			KEY_NONAME = "Использует %s для одной из своих кнопок. %s — это и ваша клавиша для «%s» в %s.",
+			SITE_HEAD = "Где замечено",
+			SITE_FOR = "Для сообщения об ошибке автору %s.",
+			BTN = "«%s»",
+			OWN = "собственных настройках %s",
+			NEXT_PICK = "Чтобы выбрать, нажмите %s или %s.",
+			NEXT_SWITCH = "Чтобы это делал %s, нажмите %s.",
+			NEXT_OFF = "Чтобы выключить одно, выключите его в %s или в %s либо нажмите %s.",
+			NEXT_ON = "Чтобы это делало одно из них, включите его в %s.",
+			NEXT_NONE = "Делать ничего не нужно. Нажмите %s, чтобы скрыть эту строку.",
+			NEXT_KEY = "Чтобы исправить, назначьте одному из них другую клавишу в настройках клавиш игры либо нажмите %s.",
+			NEXT_KEY_SAME = "Чтобы исправить, выберите другую клавишу в %s либо нажмите %s.",
+			NEXT_SLASH = "Чтобы попасть в «%s», используйте %s либо нажмите %s.",
+			NEXT_TOUCH = "Чтобы это прекратить, выключите это в %s либо нажмите %s.",
 			NOTE_TITLE = "Пересекающиеся аддоны",
-			NOTE_BODY = "Некоторые ваши аддоны делают то же, что и аддоны Glowey, или трогают их окна:\n%s\nНичего не изменено. Выберите, кто делает каждую работу, в окне пересечений (%s).",
+			NOTE_BODY = "Некоторые ваши аддоны делают то же, что и аддоны Glowey, или двигают их окна:\n%s\nНичего не изменено. Выберите, кто делает каждую работу, в окне пересечений (%s).",
 			MORE = "и ещё %d",
 			SHOW = "Показать пересечения",
 			NOT_NOW = "Не сейчас",
@@ -373,33 +456,46 @@ lib.impl = (function()
 			TITLE = "与其他插件的重叠",
 			INTRO = "你的其他插件中，与 Glowey 插件做同样的事、使用相同命令或按键、或移动其窗口的插件。为每项工作选择由哪个插件来做：推荐 Glowey 的插件，选择之前不会改变任何东西，每个选择都可以在这里改回来。",
 			EMPTY = "目前没有其他插件与 Glowey 的插件重叠。",
-			IGNORED = "已忽略",
+			IGNORED = "已隐藏",
 			ANOTHER = "其他插件",
-			RIVAL = "与 %s（%s）做同样的事。",
-			SLASH = "也占用了 %s，这是 %s 的命令。",
-			SLASH_THEIRS = "输入它会运行 %s 的命令，而不是 %s 的。",
-			SLASH_OURS = "输入它会运行 %s 的命令；%s 的命令永远不会被运行。",
-			SLASH_EITHER = "运行 %s 的还是 %s 的，由游戏决定。",
-			KEY = "用自己的绑定（%s）占用了 %s，你用于 %s 的按键。",
+			RIVAL = "也在做 %s，这是 %s 做的事。",
+			SLASH = "也使用 %s，这是 %s（%s）的命令。",
+			SLASH_THEIRS = "现在：输入 %s 会运行 %s 的命令，而不是 %s 中的。",
+			SLASH_OURS = "现在：输入 %s 会运行 %s 中的命令；%s 的永远不会运行。",
+			SLASH_EITHER = "现在：输入 %s 时运行哪一个由游戏决定。",
+			KEY = "把 %s 用于“%s”。%s 也是你用于“%s”（%s）的按键。",
 			KEY_SAME = "也使用 %s，与 %s（%s）相同的按键。",
 			TOUCH_moved = "移动 %s 窗口（%s）。",
 			TOUCH_hid = "隐藏 %s 窗口（%s）。",
 			TOUCH_scaled = "改变 %s 窗口（%s）的大小。",
 			TOUCH_parent = "把 %s 窗口（%s）放进它自己的窗口。",
 			TOUCH_alpha = "改变 %s 窗口（%s）的透明度。",
-			SITE = "发现于 %s。",
 			NOW_OURS = "现在：由 %s 负责。",
 			NOW_THEIRS = "现在：由 %s 负责。",
-			NOW_NONE = "现在：%s 和 %s 都没有在做。",
-			NOW_BOTH = "现在：%s 和 %s 都在做。用“使用”按钮选一个；无法替你关掉的，请在它自己的设置中关闭。",
+			NOW_NONE = "现在：两者都没有在做。",
+			NOW_BOTH = "现在：两者都在做。",
 			USE = "使用%s",
 			SETTINGS = "%s设置",
-			IGNORE = "忽略",
-			WATCH = "重新关注",
+			IGNORE = "没问题，隐藏",
+			WATCH = "重新显示",
 			AGAIN = "重新检查",
 			CLOSE = "关闭",
+			KEY_NONAME = "把 %s 用于它自己的一个按钮。%s 也是你用于“%s”（%s）的按键。",
+			SITE_HEAD = "发现位置",
+			SITE_FOR = "用于向 %s 的作者报告错误。",
+			BTN = "“%s”",
+			OWN = "%s自己的设置",
+			NEXT_PICK = "要选一个，请按%s或%s。",
+			NEXT_SWITCH = "要改由 %s 来做，请按%s。",
+			NEXT_OFF = "要停掉一个，请在%s或%s中关闭它，或按%s。",
+			NEXT_ON = "要让其中一个来做，请在%s中打开它。",
+			NEXT_NONE = "无需操作。按%s可隐藏此行。",
+			NEXT_KEY = "要解决，请在游戏的按键设置中给其中一个换个按键，或按%s。",
+			NEXT_KEY_SAME = "要解决，请在%s中选另一个按键，或按%s。",
+			NEXT_SLASH = "要使用 %s，请用%s，或按%s。",
+			NEXT_TOUCH = "要阻止它，请在%s中关闭此项，或按%s。",
 			NOTE_TITLE = "重叠的插件",
-			NOTE_BODY = "你的一些插件与 Glowey 的插件做同样的事，或改动了它们的窗口：\n%s\n没有做任何改动。请在重叠窗口（%s）中选择每项工作由谁来做。",
+			NOTE_BODY = "你的一些插件与 Glowey 的插件做同样的事，或移动了它们的窗口：\n%s\n没有做任何改动。请在重叠窗口（%s）中选择每项工作由谁来做。",
 			MORE = "还有 %d 个",
 			SHOW = "查看重叠",
 			NOT_NOW = "稍后",
@@ -456,6 +552,39 @@ lib.impl = (function()
 		return v or key
 	end
 	local T = I.T
+
+	-- T(key):format(...), but in English a name ending in "s" takes a bare "'" where the line glues
+	-- "'s" onto it ("Glowey's Essentials' own settings", never "Essentials's"). Only %s and %d.
+	function I.F(key, ...)
+		local fmt, args, n = T(key), { ... }, 0
+		local english = I.Lang() == "enUS"
+		local out, i = {}, 1
+		while true do
+			local a = fmt:find("%", i, true)
+			if not a then
+				out[#out + 1] = fmt:sub(i)
+				break
+			end
+			out[#out + 1] = fmt:sub(i, a - 1)
+			local c = fmt:sub(a + 1, a + 1)
+			i = a + 2
+			if c == "%" then
+				out[#out + 1] = "%"
+			else
+				n = n + 1
+				local v = args[n]
+				v = (c == "d") and tostring(math.floor(tonumber(v) or 0)) or tostring(v)
+				if english and fmt:sub(i, i + 1) == "'s" and v:sub(-1) == "s" then
+					out[#out + 1] = v .. "'"
+					i = i + 2
+				else
+					out[#out + 1] = v
+				end
+			end
+		end
+		return table.concat(out)
+	end
+	local F = I.F
 
 	-- -----------------------------------------------------------------------------------------
 	-- Who's who
@@ -756,7 +885,11 @@ lib.impl = (function()
 							local ok, act = pcall(GetBindingAction, key, true)
 							if ok and type(act) == "string" and act ~= "" and act ~= action and not OurAction(act) then
 								local id = "key:" .. key .. ":" .. action
-								hits[id] = { id = id, kind = "key", owner = d.owner, feature = d, key = key, action = action, other = act }
+								-- (Whose it is, guessed from a button's name: "CLICK PolestarQuestItemButton:
+								-- LeftButton" finds Polestar, as commands do from their keys.)
+								local button = act:match("^CLICK ([^:]+)")
+								hits[id] = { id = id, kind = "key", owner = d.owner, feature = d, key = key, action = action, other = act,
+									addon = button and I.Guess(button) or nil }
 							end
 						end
 					end
@@ -857,39 +990,97 @@ lib.impl = (function()
 		return out
 	end
 
-	-- The sentences of a row: what it does, who does it now, where it was seen.
+	-- A binding's name in the game's Key Bindings list (BINDING_NAME_<action>), or nil.
+	function I.BindingName(action)
+		if type(action) ~= "string" then return nil end
+		local v = rawget(_G, "BINDING_NAME_" .. action)
+		if Secret(v) or type(v) ~= "string" or v == "" then return nil end
+		return v
+	end
+
+	-- The buttons a row shows, as I.Actions makes them: our Settings, their Settings.
+	function I.HasOurSettings(e)
+		local page = (e.feature and e.feature.page) or e.page
+		local p = S.owners[e.owner]
+		return page ~= nil and type(p) == "table" and type(p.Host) == "table" and type(p.Host.OpenOptions) == "function"
+	end
+
+	-- Where a side's settings are, for a step line: its Settings button on this row when there is
+	-- one ("Polestar Settings"), else "<name>'s own settings" (no button named that isn't there).
+	function I.Place(name, button)
+		if button then return F("BTN", T("SETTINGS"):format(name)) end
+		return F("OWN", name)
+	end
+
+	-- The one step for the row: what to do about it, naming only the buttons it has (MINOR 2).
+	function I.Next(e, ours, them)
+		local ignore = F("BTN", T("IGNORE"))
+		local ourPlace = I.Place(ours, I.HasOurSettings(e))
+		if e.kind == "rival" or e.kind == "provided" then
+			if e.canUse then
+				if e.status == "ours" then return F("NEXT_SWITCH", them, F("BTN", T("USE"):format(them))) end
+				if e.status == "theirs" then return F("NEXT_SWITCH", ours, F("BTN", T("USE"):format(ours))) end
+				return F("NEXT_PICK", F("BTN", T("USE"):format(ours)), F("BTN", T("USE"):format(them)))
+			end
+			if e.status == "ours" or e.status == "theirs" then return F("NEXT_NONE", ignore) end
+			if e.status == "none" then return F("NEXT_ON", ourPlace) end
+			local theirPlace = I.Place(them, I.Opener(e.addon, e.rival or e) ~= nil)
+			return F("NEXT_OFF", theirPlace, ourPlace, ignore)
+		elseif e.kind == "slash" then
+			local d = e.feature
+			return F("NEXT_SLASH", (d and d.label) or e.label or ours, ourPlace, ignore)
+		elseif e.kind == "key" and e.action then
+			return F("NEXT_KEY", ignore)
+		elseif e.kind == "key" then
+			return F("NEXT_KEY_SAME", ourPlace, ignore)
+		elseif e.kind == "touch" then
+			return F("NEXT_TOUCH", I.Place(them, I.Opener(e.addon, e) ~= nil), ignore)
+		end
+		return nil
+	end
+
+	-- The sentences of a row: what it does, who does it now, what to do (MINOR 2), and where it was
+	-- seen (a file and line, for the tooltip on the row's name: never a line of its own).
 	function I.Words(e)
 		local d = e.feature
 		local label = (d and d.label) or e.label or "?"
 		local ours = e.ours or I.Title(e.owner)
+		local them = e.title or e.addon or T("ANOTHER")
 		local what, now, site
 		if e.kind == "rival" or e.kind == "provided" then
-			what = T("RIVAL"):format(label, ours)
+			what = F("RIVAL", label, ours)
 		elseif e.kind == "slash" then
-			what = T("SLASH"):format(e.cmd, ours)
+			what = F("SLASH", e.cmd, label, ours)
 			local win = I.SlashWinner(e.cmd, e.ourKey, e.otherKey)
-			local them = e.title or e.addon or T("ANOTHER")
-			now = (win == "theirs" and T("SLASH_THEIRS"):format(them, ours))
-				or (win == "ours" and T("SLASH_OURS"):format(ours, them)) or T("SLASH_EITHER"):format(ours, them)
+			now = (win == "theirs" and F("SLASH_THEIRS", e.cmd, them, ours))
+				or (win == "ours" and F("SLASH_OURS", e.cmd, ours, them)) or F("SLASH_EITHER", e.cmd)
 		elseif e.kind == "key" and e.action then
-			local bname = rawget(_G, "BINDING_NAME_" .. e.action)
-			what = T("KEY"):format(I.KeyText(e.key), type(bname) == "string" and bname or label, tostring(e.other))
+			-- (The title names the addon; the line names its binding as the Key Bindings list does,
+			-- never the game's inside name for it.)
+			local key = I.KeyText(e.key)
+			local mine = I.BindingName(e.action) or label
+			local theirs = I.BindingName(e.other)
+			if theirs then
+				what = F("KEY", key, theirs, key, mine, ours)
+			else
+				what = F("KEY_NONAME", key, key, mine, ours)
+			end
 		elseif e.kind == "key" then
-			what = T("KEY_SAME"):format(I.KeyText(e.key), label, ours)
+			what = F("KEY_SAME", I.KeyText(e.key), label, ours)
 		elseif e.kind == "touch" then
-			what = T("TOUCH_" .. e.verb):format(label, ours)
-			if e.site then site = T("SITE"):format(e.site) end
+			what = F("TOUCH_" .. e.verb, label, ours)
+			site = e.site
 		end
 		if e.status == "ours" then
-			now = T("NOW_OURS"):format(ours)
+			now = F("NOW_OURS", ours)
 		elseif e.status == "theirs" then
-			now = T("NOW_THEIRS"):format(e.title)
+			now = F("NOW_THEIRS", them)
 		elseif e.status == "both" then
-			now = T("NOW_BOTH"):format(ours, e.title or e.addon or T("ANOTHER"))
+			now = T("NOW_BOTH")
 		elseif e.status == "none" then
-			now = T("NOW_NONE"):format(ours, e.title or e.addon or T("ANOTHER"))
+			now = T("NOW_NONE")
 		end
-		return what or label, now, site
+		return what or label, now, I.Next(e, ours, them), site
 	end
 
 	function I.Use(e, side)
@@ -1254,7 +1445,7 @@ lib.impl = (function()
 		end)
 		f.scroll:SetScript("OnVerticalScroll", function() lib.impl.Thumb() end)
 		f.thumb = f:CreateTexture(nil, "OVERLAY")
-		f.thumb:SetWidth(3)
+		f.thumb:SetWidth(4)
 		f.thumb:SetColorTexture(1, 1, 1, 0.22)
 		f.thumb:Hide()
 		f.ctl = {
@@ -1389,6 +1580,48 @@ lib.impl = (function()
 		return t
 	end
 
+	-- The tooltip over a row's name: "Where It Was Seen", the file and line, who it's for. A strip
+	-- the mouse only hovers (clicks and drags go on through to the window); pooled, one per row.
+	function I.SiteStrip(f, i, fs, y, site, title)
+		f.sites = f.sites or {}
+		local s = f.sites[i]
+		if not s then
+			s = CreateFrame("Frame", nil, f.child)
+			if type(s.SetMouseClickEnabled) == "function" then
+				s:SetMouseClickEnabled(false)
+				s:SetMouseMotionEnabled(true)
+			else
+				s:EnableMouse(true)
+			end
+			s:SetScript("OnEnter", function(self) lib.impl.SiteTip(self) end)
+			s:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+			f.sites[i] = s
+		end
+		s.site, s.title = site, title
+		s:ClearAllPoints()
+		s:SetPoint("TOPLEFT", f.child, "TOPLEFT", 0, -y)
+		s:SetSize(math.max(20, math.ceil(Width(fs))), math.max(12, math.ceil(fs:GetStringHeight() or 14)))
+		s:Show()
+		return s
+	end
+
+	function I.SiteTip(s)
+		local f = S.win
+		if not f or not s.site then return end
+		local lines = { s.site, F("SITE_FOR", s.title or T("ANOTHER")) }
+		local H = f.p.Host
+		if type(H) == "table" and type(H.Tip) == "function" then
+			pcall(H.Tip, s, T("SITE_HEAD"), lines, nil, "ANCHOR_RIGHT")
+			return
+		end
+		local tip = GameTooltip
+		if not tip then return end
+		tip:SetOwner(s, "ANCHOR_RIGHT")
+		tip:AddLine(T("SITE_HEAD"))
+		for _, l in ipairs(lines) do tip:AddLine(l, 1, 1, 1, true) end
+		tip:Show()
+	end
+
 	-- The actions a row offers, in order: { label, fn, picked } (picked: the side chosen now).
 	function I.Actions(e)
 		local out = {}
@@ -1428,6 +1661,8 @@ lib.impl = (function()
 			b.__y = nil
 		end
 		for _, t in ipairs(f.rules or EMPTY) do t:Hide() end
+		for _, s in ipairs(f.sites or EMPTY) do s:Hide() end
+		local nsite = 0
 		f.ignoredHead:Hide()
 		f.empty:SetShown(#items == 0)
 		f.empty:SetText(T("EMPTY"))
@@ -1443,6 +1678,7 @@ lib.impl = (function()
 			Ink(p, fs, role)
 			fs:Show()
 			y = y + math.ceil(fs:GetStringHeight() or 14) + 3
+			return fs
 		end
 		for i, e in ipairs(items) do
 			if e.ignored and not ignoredSeen then
@@ -1464,11 +1700,20 @@ lib.impl = (function()
 				r:Show()
 				y = y + 8
 			end
-			local what, now, site = I.Words(e)
-			Put("body", e.title, e.ignored and "OFF" or "VALUE")
+			local what, now, step, site = I.Words(e)
+			local titleY = y
+			local titleFs = Put("body", e.title, e.ignored and "OFF" or "VALUE")
+			-- (Where it was seen: a tooltip on the name, for a bug report. Not a stop for the controller.)
+			if site then
+				nsite = nsite + 1
+				I.SiteStrip(f, nsite, titleFs, titleY, site, e.title)
+			end
 			Put("small", what, e.ignored and "OFF" or "TEXT")
-			if now then Put("small", now, e.ignored and "OFF" or "LABEL") end
-			if site then Put("tiny", site, "OFF") end
+			-- (A hidden row keeps its first line only: nothing there is acted on.)
+			if not e.ignored then
+				if now then Put("small", now, "LABEL") end
+				if step then Put("small", step, "VALUE") end
+			end
 			y = y + 3
 			local x, rowH = 0, BTN_H
 			for _, act in ipairs(I.Actions(e)) do

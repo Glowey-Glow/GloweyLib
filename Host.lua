@@ -35,7 +35,10 @@
 -- "Glowey's" entry first (Hub.lua); MINOR 14, Grip: a window's own thin thumb can be dragged and
 -- its track clicked, in either look (I.Grip), and PlaceTip: a hover tooltip beside the window
 -- it belongs to, never over it (Tip / TipLines use it), and Fighting / AfterFight / PadSafe: the
--- game's controller calls put off until a fight ends (I.AfterFight). With Daylight UI they use its public API first,
+-- game's controller calls put off until a fight ends (I.AfterFight); MINOR 15, the standalone look's
+-- words say addons and windows ("Glowey's Addons", "Move Windows": T(key, old) shows the old key's
+-- line while a language file has only that), and Grip's grab is 16 px round a 4 px thumb (GRIP_PAD 6).
+-- With Daylight UI they use its public API first,
 -- and a few of its inside parts (Motion, Sound, Pad, Win.Feel / Win.Room) only after a type check,
 -- a version check (I.DuiAtLeast) and a pcall, with a fallback of the game's own.
 -- What only Daylight UI has (its own frames, tooltips, bags, profession window, test mode, fade,
@@ -55,7 +58,7 @@
 -- luacheck: read globals IsMouseButtonDown
 
 local ADDON, ns = ...
-local MINOR = 14
+local MINOR = 15
 
 local lib = _G.GloweyHost
 if type(lib) ~= "table" then
@@ -101,9 +104,20 @@ lib.impl = (function()
 	local EMPTY = {}
 	I.EMPTY = EMPTY
 
-	local function T(key)
+	-- A line of the plugin's language file. old (MINOR 15): the key a reworded line had before; while
+	-- a language file has only the old key's line, that line is shown (an English game shows the new
+	-- key itself), so a plugin whose language files are older still shows its own language.
+	local function T(key, old)
 		local L = S.L
-		local v = type(L) == "table" and L[key]
+		if type(L) ~= "table" then return key end
+		if old then
+			local v = rawget(L, key)
+			if type(v) == "string" then return v end
+			v = rawget(L, old)
+			if type(v) == "string" then return v end
+			return key
+		end
+		local v = L[key]
 		return type(v) == "string" and v or key
 	end
 	I.T = T
@@ -519,10 +533,10 @@ lib.impl = (function()
 	function I.MapTip(b)
 		if not GameTooltip then return end
 		GameTooltip:SetOwner(b, "ANCHOR_LEFT")
-		GameTooltip:AddLine(T("Glowey's Plugins"))
-		GameTooltip:AddLine(T("Click: open the settings"), 1, 1, 1)
-		GameTooltip:AddLine(T("Right-click: move frames"), 1, 1, 1)
-		GameTooltip:AddLine(T("Drag: move this button"), 1, 1, 1)
+		GameTooltip:AddLine(T("Glowey's Addons", "Glowey's Plugins"))
+		GameTooltip:AddLine(T("Click: Open Settings", "Click: open the settings"), 1, 1, 1)
+		GameTooltip:AddLine(T("Right-click: Move Windows", "Right-click: move frames"), 1, 1, 1)
+		GameTooltip:AddLine(T("Drag: Move This Button", "Drag: move this button"), 1, 1, 1)
 		GameTooltip:Show()
 	end
 
@@ -562,7 +576,7 @@ lib.impl = (function()
 		local C = _G.AddonCompartmentFrame
 		if type(C) ~= "table" or type(C.RegisterAddon) ~= "function" then return end
 		S.compartment = true
-		pcall(C.RegisterAddon, C, { text = T("Glowey's Plugins"), icon = MAP_ICON, notCheckable = true,
+		pcall(C.RegisterAddon, C, { text = T("Glowey's Addons", "Glowey's Plugins"), icon = MAP_ICON, notCheckable = true,
 			func = function() lib.impl.ToggleWindow() end })
 	end
 
@@ -1601,7 +1615,7 @@ lib.impl = (function()
 	-- the cursor only while the button is held (a burst, never a standing OnUpdate). ctl as for
 	-- RealScrollBar (none for a ScrollFrame); x: the thumb's right edge from `along`'s, as placed
 	-- (-3 for a thumb 3 px in from the edge; positive outside it).
-	local GRIP_PAD = 4
+	local GRIP_PAD = 6   -- MINOR 15: 6 each side of a 4 px thumb, a 16 px grab (was 4: 11 px)
 	local function GripStop(g)
 		g.__grab = nil
 		g:SetScript("OnUpdate", nil)
@@ -2362,7 +2376,7 @@ lib.impl = (function()
 			if rec.standalone and type(short) == "string" and short:lower() == word then return I.OpenOptions(name) end
 		end
 		I.Print("/glowey: " .. T("Open the settings"))
-		I.Print("/glowey unlock: " .. T("Move frames"))
+		I.Print("/glowey unlock: " .. T("Move windows", "Move frames"))
 		local words = {}
 		for w in pairs(S.commands) do words[#words + 1] = w end
 		table.sort(words)
@@ -2516,7 +2530,7 @@ lib.impl = (function()
 	function I.Unlock(on)
 		on = on and true or false
 		if on and InCombatLockdown() then
-			I.Print(T("Frames can't be moved in a fight."))
+			I.Print(T("Windows can't be moved in a fight.", "Frames can't be moved in a fight."))
 			return
 		end
 		S.unlocked = on
@@ -2529,7 +2543,8 @@ lib.impl = (function()
 			end
 			if mv.handle then mv.handle:SetShown(on and not mv.suspended) end
 		end
-		if on then I.Print(T("Drag a frame to move it, right-click it to put it back. /glowey lock when done.")) end
+		if on then I.Print(T("Drag a window to move it, right-click it to put it back. /glowey lock when done.",
+			"Drag a frame to move it, right-click it to put it back. /glowey lock when done.")) end
 		I.Fire("UnlockChanged", on)
 		I.Repaint()
 	end
@@ -2559,7 +2574,8 @@ lib.impl = (function()
 	local GENERAL = { id = "general", groups = {
 		{ items = {
 			{ type = "text", label = function()
-				return T("Daylight UI isn't loaded, so Glowey's plugins run on their own. Their settings are here, and their windows use this look.")
+				return T("Daylight UI isn't loaded, so Glowey's addons run on their own. Their settings are here, and their windows use this look.",
+					"Daylight UI isn't loaded, so Glowey's plugins run on their own. Their settings are here, and their windows use this look.")
 			end },
 			-- (With Daylight UI they follow its own Language pick instead: Locales.lua.)
 			{ type = "dropdown", label = "Language",
@@ -2578,7 +2594,8 @@ lib.impl = (function()
 			  fontOf = function(key) return lib.impl.LangFont(key) end,
 			  get = function() return S.general.language or "auto" end,
 			  set = function(v) lib.impl.SetGeneral("language", v ~= "auto" and v or nil) end,
-			  desc = "The language of the plugins' own text. The game's own text, such as spell and item names, stays in your game's language. Shows after a reload." },
+			  desc = function() return T("The language of the addons' own text. The game's own text, such as spell and item names, stays in your game's language. Shows after a reload.",
+				"The language of the plugins' own text. The game's own text, such as spell and item names, stays in your game's language. Shows after a reload.") end },
 			{ type = "dropdown", label = "Look",
 			  values = function()
 				local v = { glowey = "Glowey", game = T("Blizzard Style") }
@@ -2611,10 +2628,11 @@ lib.impl = (function()
 			  get = function() return not S.general.minimap.hide end,
 			  set = function(v) S.general.minimap.hide = not v or nil; lib.impl.SetGeneral("minimap", S.general.minimap) end,
 			  desc = "A button on the minimap's edge that opens these settings: drag it round the map to move it." },
-			{ type = "button", label = "Move Frames", text = "Unlock",
+			{ type = "button", label = function() return T("Move Windows", "Move Frames") end, text = "Unlock",
 			  textFn = function() return S.unlocked and T("Lock") or T("Unlock") end,
 			  func = function() lib.impl.Unlock(not S.unlocked) end,
-			  desc = "Shows a handle on each frame the plugins let you move: drag it, or right-click it to put it back. /glowey unlock does the same." },
+			  desc = function() return T("Shows a handle on each window the addons let you move: drag it, or right-click it to put it back. /glowey unlock does the same.",
+				"Shows a handle on each frame the plugins let you move: drag it, or right-click it to put it back. /glowey unlock does the same.") end },
 		} },
 	} }
 
@@ -2667,12 +2685,12 @@ lib.impl = (function()
 		A.Skin(w, { window = true })
 		w.title = A.Text(w, "title", "LEFT")
 		w.title:SetPoint("TOPLEFT", PAD, -14)
-		w.title:SetText(T("Glowey's Plugins"))
+		w.title:SetText(T("Glowey's Addons", "Glowey's Plugins"))
 		Ink(w.title, "TITLE")
 		w.close = A.Close(w, function() w:Hide() end)
 		w.close:SetPoint("TOPRIGHT", -12, -14)
 		-- Blizzard Style: the name in the title bar, the X up there with it, the heading put away.
-		I.Chrome(w, { title = function() return lib.impl.T("Glowey's Plugins") end, close = w.close, hide = { w.title } })
+		I.Chrome(w, { title = function() return lib.impl.T("Glowey's Addons", "Glowey's Plugins") end, close = w.close, hide = { w.title } })
 		w.rail = CreateFrame("Frame", nil, w)
 		w.rail:SetPoint("TOPLEFT", PAD, -48)
 		w.rail:SetPoint("BOTTOMLEFT", PAD, PAD)
@@ -2696,7 +2714,7 @@ lib.impl = (function()
 		end)
 		w.thumb = w:CreateTexture(nil, "OVERLAY")
 		w.thumb:SetColorTexture(1, 1, 1, 0.18)
-		w.thumb:SetWidth(3)
+		w.thumb:SetWidth(4)
 		-- Blizzard Style: insets round the rail and the page (ButtonFrameTemplate's Inset).
 		w.railInset = I.Inset(w)
 		if w.railInset then
@@ -3335,7 +3353,7 @@ lib.impl = (function()
 		text:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -10)
 		text:SetWidth(560)
 		text:SetWordWrap(true)
-		text:SetText(T("Its settings are in the Glowey's Plugins window (/glowey)."))
+		text:SetText(T("Its settings are in the Glowey's Addons window (/glowey).", "Its settings are in the Glowey's Plugins window (/glowey)."))
 		local open = A.Button(p, T("Open Settings"), 26)
 		open:SetWidth(180)
 		open:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -14)

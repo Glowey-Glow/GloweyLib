@@ -8,10 +8,10 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 | Module | MINOR | What it is | Shared global |
 |---|---|---|---|
 | `ErrorTag.lua` | 1 | Tags a plugin's BugGrabber errors with its name and version | `_G.GloweyErrorTag` |
-| `Host.lua` | 14 | Daylight UI's stand-in (settings window, looks, widgets); `ns.Host` | `_G.GloweyHost` |
+| `Host.lua` | 15 | Daylight UI's stand-in (settings window, looks, widgets); `ns.Host` | `_G.GloweyHost` |
 | `Hub.lua` | 2 | Folds the plugins into one "Glowey's" entry in Daylight UI's options | `_G.GloweyHub` |
-| `Update.lua` | 1 | "A newer version is out" over addon messages; `ns.UpdateGroup()` | `_G.GloweyUpdate` |
-| `Guide.lua` | 1 | Welcome, What's New, tours, `ns.Guide` and `ns.Pad` (per plugin) | `_G.GloweyGuide` |
+| `Update.lua` | 2 | "A newer version is out" over addon messages, one line for all the plugins' news (a wait of 8 s, its words in the module); `ns.UpdateGroup()` | `_G.GloweyUpdate` |
+| `Guide.lua` | 2 | Welcome, What's New, tours (a step's `key` point: a band in the warning color under its text), `ns.Guide` and `ns.Pad` (per plugin) | `_G.GloweyGuide` |
 | `TipFallback.lua` | 1 | Item tooltip lines when Daylight UI's tooltips are off; `ns.TipFallback(fn)` | `_G.GloweyTipFallback` |
 | `Locale.lua` | 1 | The text loader: `ns.Locale.New(ADDON, ns, GAME, opts)` makes `ns.L`, `ns.LOCALE`, `ns.Plural`, `ns.GameText`, `ns.GameTagged` | `_G.GloweyLocale` |
 | `Text.lua` | 1 | Letters (CharCount, CutBytes, Fold, UpperFirst), Width, Money, and who: Guid, CharKey; `ns.Text` | `_G.GloweyText` |
@@ -20,7 +20,7 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 | `AH.lua` | 2 | Who uses the Auction House (`Claim` / `Busy`), Daylight UI's Auction House, the house key; `ns.AH` | `_G.GloweyAH` (claims: `_G.GloweyAHBusy`) |
 | `Handover.lua` | 1 | Taking another addon's (or Daylight UI's, or a CVar's) setting and giving it back exactly; the ask-once question; `ns.Handover` | `_G.GloweyHandover` |
 | `Notices.lua` | 1 | One notice for the whole suite at login: with Mastercraft loaded, that it was deemed predatory and is no longer supported (popup and chat line, once) | `_G.GloweyNotices` |
-| `Clash.lua` | 1 | Other addons that do our jobs, claim our commands or keys, or move our frames: found at login, one "Overlaps With Other Addons" window with a choice each, a login note when something is new; `ns.Clash`, `ns.ClashGroup()` | `_G.GloweyClash` |
+| `Clash.lua` | 2 | Other addons that do our jobs, claim our commands or keys, or move our frames: found at login, one "Overlaps With Other Addons" window with a choice each, a login note when something is new; `ns.Clash`, `ns.ClashGroup()` | `_G.GloweyClash` |
 
 ## How a plugin embeds it
 
@@ -147,8 +147,11 @@ Skins). The window (`ns.Clash.Open()` / `Toggle()`; `/glowey overlaps` without D
 overlaps` and a plain `/glowey overlaps` with it; the button `ns.ClashGroup()` puts on a plugin's
 first page; a button on each plugin's row in the hub) lists each row with Use Ours / Use Theirs
 (the plugin's `use`, plus the rival's Handover spec: Take / Give under `clash:<id>:<addon>`), Open
-Our Settings (`ns.Host.OpenOptions(page)`), Open Their Options (the rival's `options`) and Ignore /
-Watch Again; picks wait out a fight (Host.AfterFight). Nothing is switched before a pick; a
+Our Settings (`ns.Host.OpenOptions(page)`), Open Their Options (the rival's `options`) and It's
+Fine, Hide It / Show It Again (MINOR 2; the "Hidden" section). Each row ends with one step naming
+only the buttons it has (`I.Next`); where a frame was touched is a tooltip on the row's name; a key
+held by another addon's own binding is named as the Key Bindings list names it, its owner guessed
+from the button's name (`I.Guess`). Picks wait out a fight (Host.AfterFight). Nothing is switched before a pick; a
 "ours" pick with a Handover spec is taken again at each login. Records: `<Addon>DB.clash` =
 `{ seen, ignored, picks }`, seen and ignored written to every plugin's (one account-wide list),
 picks to the owner's. The login note (the first plugin with `ns.Guide.Note`; else one chat line)

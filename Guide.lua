@@ -25,7 +25,9 @@
 -- DaylightUI's own "/dui" command (which opens and closes them).
 -- Every Daylight plugin with this file shares one flag (_G.DaylightGuides: its name -> busy), so
 -- two plugins' welcomes or tours never show at once.
--- A tour: { steps = { { title, text (string or function), part() (regions to light; none shown:
+-- A tour: { steps = { { title, text (string or function), key (MINOR 2: the one thing to do or
+--   remember, a string or a function returning one; nil or "" for none: drawn under the text as a
+--   "key point" band in the warning color), part() (regions to light; none shown:
 --   the card sits in the middle), enter(), leave(), through (the mouse reaches what's under it;
 --   true, or a function asked as the step shows),
 --   done() (it moves on once true) } ... }, start() (opens what the tour shows) }.
@@ -44,10 +46,11 @@
 -- Unlike the other modules, a plugin's ns.Guide and ns.Pad are closures built once, by the impl
 -- current as its copy loads, and keep that impl's code: a newer copy loading later serves only the
 -- shared frame and the plugins after it (README.md, The MINOR rule).
+-- MINOR 2: a step's `key` point (the band under the card's text).
 -- luacheck: read globals CreateFrame UIParent C_Timer InCombatLockdown GetScreenWidth GetScreenHeight
 -- luacheck: read globals geterrorhandler
 
-local MINOR = 1
+local MINOR = 2
 
 local lib = _G.GloweyGuide
 if type(lib) ~= "table" then
@@ -368,6 +371,7 @@ lib.impl = (function()
 
 	local CARD_W, EDGE, GAP, BTN_H = 320, 14, 8, 24
 	local PAD, MARGIN, DIM = 6, 8, 0.55
+	local KEY_PAD, KEY_FILL, KEY_EDGE = 8, 0.15, 0.6   -- the key point band: padding, fill and edge alpha
 	local WATCH = 0.2
 
 	local spec
@@ -394,6 +398,27 @@ lib.impl = (function()
 		local c = API.Colors()[role]
 		if type(c) == "table" then fs:SetTextColor(c[1], c[2], c[3], alpha or 1) end
 	end
+
+	-- A texture in a role's color (through Host.Tint, so it follows a look change too).
+	local function Tint(tex, role, alpha)
+		if ns.Host and ns.Host.Tint then return ns.Host.Tint(tex, role, alpha) end
+		local ok, colors = pcall(API.Colors)
+		local c = ok and type(colors) == "table" and colors[role]
+		if type(c) ~= "table" then c = { 1, 0.76, 0.28 } end
+		tex:SetColorTexture(c[1], c[2], c[3], alpha or 1)
+	end
+
+	-- A step's key point: its `key` (a string, or a function returning one); nil or "" for none.
+	local function KeyOf(step)
+		local k = step and step.key
+		if type(k) == "function" then
+			local ok, got = pcall(k)
+			k = ok and got or nil
+		end
+		if type(k) ~= "string" or k == "" then return nil end
+		return k
+	end
+	Guide.KeyOf = KeyOf
 
 	local function Hex(r, g, b)
 		return string.format("|cff%02x%02x%02x", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
@@ -511,6 +536,27 @@ lib.impl = (function()
 		card.text:SetPoint("TOPLEFT", card.title, "BOTTOMLEFT", 0, -GAP)
 		card.text:SetWidth(CARD_W - 2 * EDGE)
 		card.text:SetWordWrap(true)
+		-- The step's key point (MINOR 2): a band under the text, the card's full inner width, in the
+		-- warning color (a faint fill and a 1 px edge), its words in the bright VALUE ink, a size up
+		-- from the body. Nothing moves on it: no pulse, no glow, not a stop for the controller.
+		local band = CreateFrame("Frame", nil, card)
+		band:SetPoint("TOPLEFT", card.text, "BOTTOMLEFT", 0, -GAP)
+		band:SetWidth(CARD_W - 2 * EDGE)
+		band:SetHeight(KEY_PAD * 2 + 16)
+		band.fill = band:CreateTexture(nil, "BACKGROUND")
+		band.fill:SetAllPoints(band)
+		band.edge = {}
+		for i = 1, 4 do band.edge[i] = band:CreateTexture(nil, "BORDER") end
+		band.edge[1]:SetPoint("TOPLEFT") band.edge[1]:SetPoint("TOPRIGHT") band.edge[1]:SetHeight(1)
+		band.edge[2]:SetPoint("BOTTOMLEFT") band.edge[2]:SetPoint("BOTTOMRIGHT") band.edge[2]:SetHeight(1)
+		band.edge[3]:SetPoint("TOPLEFT") band.edge[3]:SetPoint("BOTTOMLEFT") band.edge[3]:SetWidth(1)
+		band.edge[4]:SetPoint("TOPRIGHT") band.edge[4]:SetPoint("BOTTOMRIGHT") band.edge[4]:SetWidth(1)
+		band.text = API.Text(band, "head", "LEFT")
+		band.text:SetPoint("TOPLEFT", band, "TOPLEFT", KEY_PAD, -KEY_PAD)
+		band.text:SetWidth(CARD_W - 2 * EDGE - 2 * KEY_PAD)
+		band.text:SetWordWrap(true)
+		band:Hide()
+		card.key = band
 		card.next = Button(card, L["Next"], true)
 		card.next:SetPoint("BOTTOMRIGHT", -EDGE, EDGE)
 		card.next:SetScript("OnClick", function() Guide.Next() end)
@@ -711,7 +757,22 @@ lib.impl = (function()
 		Fit(card.next)
 		local th = card.text:GetStringHeight() or 14
 		local tt = math.max(20, card.title:GetStringHeight() or 20)
-		card:SetHeight(math.ceil(EDGE + tt + GAP + th + GAP * 2 + BTN_H + EDGE))
+		-- (The key point under the text: its height counts in the card's.)
+		local band, kh = card.key, 0
+		local key = KeyOf(step)
+		if key then
+			band.text:SetText(key)
+			Ink(band.text, "VALUE")
+			Tint(band.fill, "WARN", KEY_FILL)
+			for i = 1, 4 do Tint(band.edge[i], "WARN", KEY_EDGE) end
+			kh = math.ceil(band.text:GetStringHeight() or 16) + 2 * KEY_PAD
+			band:SetHeight(kh)
+			band:Show()
+			kh = kh + GAP
+		else
+			band:Hide()
+		end
+		card:SetHeight(math.ceil(EDGE + tt + GAP + th + kh + GAP * 2 + BTN_H + EDGE))
 		API.Skin(card, { window = true })
 		local through = step.through
 		if type(through) == "function" then

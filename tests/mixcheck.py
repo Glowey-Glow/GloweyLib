@@ -37,6 +37,8 @@ TooltipDataProcessor.AddTooltipPostCall = function(kind, fn) TIPPOSTS[#TIPPOSTS 
 Enum = Enum or {} Enum.TooltipDataType = Enum.TooltipDataType or { Item = 0 }
 PRINTS = {}
 print = function(...) PRINTS[#PRINTS + 1] = tostring((...)) end
+-- (Update.lua MINOR 2 says its line on the chat frame; MINOR 1 used print.)
+DEFAULT_CHAT_FRAME.AddMessage = function(_, msg) if tostring(msg):find("99.0.0", 1, true) then PRINTS[#PRINTS + 1] = tostring(msg) end end
 IsInGuild = function() return true end
 NOTICES = 0
 StaticPopup_Show = function(which) if which == "GLOWEY_MASTERCRAFT_NOTICE" then NOTICES = NOTICES + 1 end return nil end
@@ -67,12 +69,16 @@ for _, g in ipairs(GLOBALS) do local l = _G[g] R.minors[g] = l and l.minor or fa
 local hub = GloweyHub and GloweyHub.impl
 R.members = hub and (hub.Members and hub.Members() or hub.MEMBERS) or {}
 R.guides = GloweyGuide and GloweyGuide.state and GloweyGuide.state.guides and #GloweyGuide.state.guides or 0
--- A newer version heard twice on every prefix: each plugin says so once.
+-- A newer version heard twice on every prefix: each plugin named once, the shared copies in one
+-- line once the wait (Update.lua MINOR 2) is over.
+local before = #PRINTS
 for _, p in ipairs(PREFIXES) do
 	Fire("CHAT_MSG_ADDON", p, "V\t99.0.0", "GUILD", "Someone")
 	Fire("CHAT_MSG_ADDON", p, "V\t99.0.0", "GUILD", "Someone")
 end
-R.newerPrints = #PRINTS
+RunTimers(10)
+R.newerLines = {}
+for i = before + 1, #PRINTS do R.newerLines[#R.newerLines + 1] = PRINTS[i] end
 -- An older one heard: each answers.
 SENT = {}
 for _, p in ipairs(PREFIXES) do Fire("CHAT_MSG_ADDON", p, "V\t0.0.1", "PARTY", "Someone") end
@@ -156,7 +162,15 @@ def run(mix):
     check(len(prefixes) == n and len(set(prefixes)) == n, "prefixes: %s (one each for %d plugins)" % (prefixes, n))
     sends = lua_list(R.loginSends)
     check(len(sends) == n and len(set(sends)) == n, "login sends: %s" % sends)
-    check(R.newerPrints == n, "newer-version lines: %d, want %d (each plugin once)" % (R.newerPrints, n))
+    lines = lua_list(R.newerLines)
+    named = sum(line.count("99.0.0") for line in lines)
+    check(named == n, "newer versions named: %d, want %d (each plugin once)" % (named, n))
+    # One line for the copies sharing Update.lua once its MINOR 2 batches them (MINOR 1: a line
+    # each), and one for each older unshared copy (no MINOR).
+    up = [u["minors"].get("Update.lua") for u in uses.values() if "Update.lua" in (u["new"] | u["old"])]
+    shared = [m for m in up if m is not None]
+    want_lines = (1 if shared and max(shared) >= 2 else len(shared)) + sum(1 for m in up if m is None)
+    check(len(lines) == want_lines, "newer-version lines: %d, want %d" % (len(lines), want_lines))
     answers = lua_list(R.answers)
     check(len(answers) == n and len(set(answers)) == n, "answers: %s" % answers)
     for nm, tag in mix:

@@ -1,7 +1,9 @@
 -- Update.lua: part of GloweyLib, embedded in each of Glowey's plugins (Libs\GloweyLib).
 -- A newer version out? Each copy of a plugin tells the others in your guild and your group which
 -- version it is (an addon message, never seen in chat), at login and when you join a group.
--- Hearing a newer one, it says so once a session in chat; hearing an older one, it answers with its
+-- Hearing a newer one, it says so once a session in chat (MINOR 2: one gold line for all the
+-- plugins with news heard within WAIT seconds, each named with its new version and yours, in the
+-- library's own words: I.TEXT); hearing an older one, it answers with its
 -- own a moment later, so the news gets round. "Tell Me When a Newer Version Is Out" (on the
 -- plugin's first options page: ns.UpdateGroup()) turns it off: then nothing is sent or heard. The
 -- switch is the plugin's own saved variables, <Addon>DB.updateCheck (false = off).
@@ -22,7 +24,7 @@
 -- luacheck: read globals IsInRaid IsInGroup IsInGuild InCombatLockdown GetTime C_Timer CreateFrame
 
 local ADDON, ns = ...
-local MINOR = 1
+local MINOR = 2
 
 local lib = _G.GloweyUpdate
 if type(lib) ~= "table" then
@@ -35,7 +37,7 @@ if (lib.minor or 0) < MINOR then
 lib.minor = MINOR
 lib.impl = (function()
 	local S = lib.state
-	S.addons = S.addons or {}          -- [addon] = { addon, ns, prefix, mine, db, sentAt, waiting, told }
+	S.addons = S.addons or {}          -- [addon] = { addon, ns, prefix, mine, db, sentAt, waiting, told, newer }
 	S.order = S.order or {}            -- the records in load order
 	S.byPrefix = S.byPrefix or {}      -- [prefix] = record
 	local I = {}
@@ -143,6 +145,97 @@ lib.impl = (function()
 
 	local ANSWER = { GUILD = true, PARTY = true, RAID = true, INSTANCE_CHAT = true }
 
+	-- -----------------------------------------------------------------------------------------
+	-- One line for every plugin's news (MINOR 2): the first newer version heard starts one wait of
+	-- WAIT seconds (a single C_Timer.After, never a ticker); what else is heard meanwhile joins it;
+	-- then one gold line names each plugin, its new version and the one you have, in load order.
+	-- The words are the library's own (no locale files), in the first plugin's language.
+	-- -----------------------------------------------------------------------------------------
+	I.WAIT = 8
+	I.GOLD = "|cfff2b852"
+	I.WHITE = "|cffffffff"
+	I.TEXT = {
+		enUS = { ONE = "A newer version is out: %s. Update in CurseForge or WowUp.",
+			MANY = "Newer versions are out: %s. Update in CurseForge or WowUp.",
+			EACH = "%s %s (you have %s)", SEP = ", " },
+		deDE = { ONE = "Eine neuere Version ist da: %s. Aktualisieren über CurseForge oder WowUp.",
+			MANY = "Neuere Versionen sind da: %s. Aktualisieren über CurseForge oder WowUp.",
+			EACH = "%s %s (du hast %s)", SEP = ", " },
+		esES = { ONE = "Hay una versión más nueva: %s. Actualiza con CurseForge o WowUp.",
+			MANY = "Hay versiones más nuevas: %s. Actualiza con CurseForge o WowUp.",
+			EACH = "%s %s (tienes %s)", SEP = ", " },
+		frFR = { ONE = "Une nouvelle version est sortie : %s. Mettez à jour via CurseForge ou WowUp.",
+			MANY = "De nouvelles versions sont sorties : %s. Mettez à jour via CurseForge ou WowUp.",
+			EACH = "%s %s (vous avez %s)", SEP = ", " },
+		koKR = { ONE = "새 버전이 나왔습니다: %s. CurseForge 또는 WowUp으로 업데이트하세요.",
+			MANY = "새 버전들이 나왔습니다: %s. CurseForge 또는 WowUp으로 업데이트하세요.",
+			EACH = "%s %s (현재 %s)", SEP = ", " },
+		ruRU = { ONE = "Вышла новая версия: %s. Обновите через CurseForge или WowUp.",
+			MANY = "Вышли новые версии: %s. Обновите через CurseForge или WowUp.",
+			EACH = "%s %s (у вас %s)", SEP = ", " },
+		zhCN = { ONE = "新版本已发布：%s。请通过CurseForge或WowUp更新。",
+			MANY = "多个新版本已发布：%s。请通过CurseForge或WowUp更新。",
+			EACH = "%s %s（你的是 %s）", SEP = "，" },
+	}
+
+	-- The language: the first plugin's pick (ns.LOCALE: Daylight UI's, else the standalone
+	-- Language pick, else the game's), esMX reading esES, English for any other.
+	function I.Lang()
+		local loc
+		for _, rec in ipairs(S.order) do
+			local p = rec.ns
+			if type(p) == "table" and type(p.LOCALE) == "string" then
+				loc = p.LOCALE
+				break
+			end
+		end
+		if not loc and type(_G.GetLocale) == "function" then
+			local ok, c = pcall(_G.GetLocale)
+			loc = ok and c or nil
+		end
+		if loc == "esMX" then loc = "esES" elseif loc == "enGB" then loc = "enUS" end
+		return I.TEXT[loc] and loc or "enUS"
+	end
+
+	function I.T(key)
+		local t = I.TEXT[I.Lang()]
+		local v = t and t[key]
+		if type(v) ~= "string" then v = I.TEXT.enUS[key] end
+		return v or key
+	end
+
+	-- A plugin's name as its .toc shows it, without colors or the "(DaylightUI Plugin)" tag.
+	function I.Name(addon)
+		local t = Meta(addon, "Title") or addon
+		t = tostring(t):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%s*%(DaylightUI Plugin%)", "")
+		return t
+	end
+
+	-- The wait: started once by the first news, until it's told.
+	function I.Batch()
+		if S.batch then return end
+		S.batch = true
+		C_Timer.After(I.WAIT, function() lib.impl.Flush() end)
+	end
+
+	-- The one line: every plugin with news not told yet (and its switch on), in load order.
+	function I.Flush()
+		S.batch = nil
+		local parts = {}
+		local function W(x) return I.WHITE .. tostring(x) .. I.GOLD end
+		for _, rec in ipairs(S.order) do
+			if rec.newer and not rec.told and I.On(rec.addon) then
+				rec.told = true
+				parts[#parts + 1] = I.T("EACH"):format(W(I.Name(rec.addon)), W(rec.newer), W(rec.mine))
+			end
+		end
+		if #parts == 0 then return nil end
+		local line = I.GOLD .. I.T(#parts == 1 and "ONE" or "MANY"):format(table.concat(parts, I.T("SEP"))) .. "|r"
+		local chat = rawget(_G, "DEFAULT_CHAT_FRAME")
+		if type(chat) == "table" and type(chat.AddMessage) == "function" then pcall(chat.AddMessage, chat, line) end
+		return line
+	end
+
 	function I.Heard(prefix, text, channel)
 		-- (Every addon's messages come here: the prefix first, so the rest are let go at once. A
 		-- secret one can't be compared, so that's asked of it before.)
@@ -156,10 +249,9 @@ lib.impl = (function()
 		if not v then return end
 		if Newer(v, rec.mine) then
 			if not rec.told then
-				rec.told = true
-				local L = Words(rec.ns)
-				local title = Meta(rec.addon, "Title") or rec.addon
-				print(title .. ": " .. string.format(L["A newer version is out (%s): update through CurseForge or WowUp."], v))
+				-- (Kept, the highest heard; told with the rest of the batch once the wait is over.)
+				if not rec.newer or Newer(v, rec.newer) then rec.newer = v end
+				I.Batch()
 			end
 		elseif Newer(rec.mine, v) and ANSWER[channel] then
 			-- (Theirs is older: ours back, a moment later, so not everyone answers at once.)

@@ -1596,18 +1596,21 @@ for k, v in pairs(SlashCmdList) do SLASH_PROXY[k] = v end
 for k in pairs(SLASH_PROXY) do SlashCmdList[k] = nil end
 setmetatable(SlashCmdList, { __index = SLASH_PROXY })
 hash_SlashCmdList = { ["/TEST"] = SLASH_PROXY.OTHERTHING, ["/TST"] = SLASH_PROXY.TESTADDON }
-LOADED_ADDONS = { OtherThing = true }
-C_AddOns.GetNumAddOns = function() return 2 end
-C_AddOns.GetAddOnInfo = function(i) return ({ "TestAddon", "OtherThing" })[i] end
-GetBindingKey = function(action) if action == "CLICK TestAddonButton:LeftButton" then return "F", "G" end end
+LOADED_ADDONS = { OtherThing = true, Polestar = true }
+C_AddOns.GetNumAddOns = function() return 3 end
+C_AddOns.GetAddOnInfo = function(i) return ({ "TestAddon", "OtherThing", "Polestar" })[i] end
+GetBindingKey = function(action) if action == "CLICK TestAddonButton:LeftButton" then return "F", "G", "H" end end
 GetBindingAction = function(key, override)
 	if key == "F" and override then return "SOMEONE_ELSES" end
+	if key == "H" and override then return "CLICK PolestarQuestItemButton:LeftButton" end
 	if key == "G" then return "CLICK DaylightEssentialsHaloButton2:LeftButton" end
 	return "CLICK TestAddonButton:LeftButton"
 end
+_G["BINDING_NAME_CLICK PolestarQuestItemButton:LeftButton"] = "Use quest item"
 """)
     s.run(r"""
 LOADED_ADDONS.OtherThing = true
+LOADED_ADDONS.Polestar = true
 Login()
 RunTimers(30)
 local sl = Rows("slash")
@@ -1615,14 +1618,31 @@ eq(#sl, 1, "one command shared with another addon (our own keys and Host's aren'
 eq(sl[1] and sl[1].cmd, "/test", "the command")
 eq(sl[1] and sl[1].addon, "OtherThing", "the addon guessed from its key")
 eq(GloweyClash.impl.SlashWinner("/test", "TESTADDON", "OTHERTHING"), "theirs", "the chat box runs theirs")
-local _, now = GloweyClash.impl.Words(sl[1])
-eq(now, GloweyClash.impl.T("SLASH_THEIRS"):format(sl[1].title, sl[1].ours or GloweyClash.impl.Title("TestAddon")),
+local what, now, step = GloweyClash.impl.Words(sl[1])
+eq(now, GloweyClash.impl.F("SLASH_THEIRS", "/test", sl[1].title, sl[1].ours or GloweyClash.impl.Title("TestAddon")),
 	"and says so, naming both addons")
 ok(not tostring(now):find("other addon", 1, true), "no 'the other addon': its name instead")
+ok(tostring(what):find("The Job", 1, true) ~= nil, "the command row names the part it belongs to")
+ok(type(step) == "string" and step:find(GloweyClash.impl.T("IGNORE"), 1, true) ~= nil, "and a step naming the row's own button")
 local k = Rows("key")
-eq(#k, 1, "one key held by another addon's override (our own Halo's isn't)")
+table.sort(k, function(a, b) return a.key < b.key end)
+eq(#k, 2, "two keys held by other addons' overrides (our own Halo's isn't)")
 eq(k[1] and k[1].key, "F", "the key")
-eq(k[1] and k[1].title, GloweyClash.impl.T("ANOTHER"), "nobody to name")
+eq(k[1] and k[1].title, GloweyClash.impl.T("ANOTHER"), "nobody to name for a binding that isn't a button")
+local kw, _, ks = GloweyClash.impl.Words(k[1])
+ok(not tostring(kw):find("SOMEONE_ELSES", 1, true), "the game's inside name for a binding is never shown")
+eq(ks, GloweyClash.impl.F("NEXT_KEY", GloweyClash.impl.F("BTN", GloweyClash.impl.T("IGNORE"))), "the key step")
+eq(k[2] and k[2].addon, "Polestar", "a CLICK binding's owner guessed from the button's name")
+eq(k[2] and k[2].title, GloweyClash.impl.Title("Polestar"), "and named in the title")
+local pw = GloweyClash.impl.Words(k[2])
+ok(tostring(pw):find("Use quest item", 1, true) ~= nil, "its binding's name from the Key Bindings list")
+ok(not tostring(pw):find("CLICK ", 1, true), "never the action's inside name")
+-- English names ending in "s" take a bare "'".
+local F = GloweyClash.impl.F
+eq(F("OWN", "Glowey's Essentials"), "Glowey's Essentials' own settings", "no Essentials's")
+eq(F("OWN", "Polestar"), "Polestar's own settings", "a name not ending in s keeps 's")
+eq(F("SLASH_THEIRS", "/kos", "Kill On Sight", "Glowey's Essentials"),
+	"Now: typing /kos runs Kill On Sight's command, not the one in Glowey's Essentials.", "the command line")
 """)
     return s
 
@@ -1767,6 +1787,282 @@ ok(f and f:IsShown(), "its button opens the window")
 eq(GloweyClash.impl.HubItem("TestAddon").type, "button", "the hub's row")
 for loc, t in pairs(GloweyClash.impl.TEXT) do
 	for key, en in pairs(GloweyClash.impl.TEXT.enUS) do
+		local v = t[key]
+		ok(type(v) == "string" and v ~= "", loc .. " has " .. key)
+		if type(v) == "string" then
+			local a, b = {}, {}
+			for x in en:gmatch("%%[sd]") do a[#a + 1] = x end
+			for x in v:gmatch("%%[sd]") do b[#b + 1] = x end
+			eq(table.concat(b, ","), table.concat(a, ","), loc .. " " .. key .. " placeholders")
+		end
+	end
+end
+""")
+    return s
+
+
+@case
+def Clash_steps_and_site():
+    # Every row ends with one step naming only the buttons it has; where a frame was touched is a
+    # tooltip on the row's name, never a line; a hidden row keeps its first line only.
+    s = clash_state(r"""
+TestAddonFrame = CreateFrame("Frame", "TestAddonFrame", UIParent)
+TIPLINES = {}
+GameTooltip.AddLine = function(_, text) TIPLINES[#TIPLINES + 1] = tostring(text) end
+""")
+    s.run(r"""
+Login()
+RunTimers(30)
+local note = FindButton(UIParent, GloweyClash.impl.T("NOT_NOW"))
+if note then note:Click() end
+local I = GloweyClash.impl
+local T, F = I.T, I.F
+local e = Rows("rival")[1]
+local ours, them = e.ours or I.Title("TestAddon"), e.title
+local _, now, step = I.Words(e)
+eq(now, T("NOW_BOTH"), "both: a short Now line")
+eq(step, F("NEXT_PICK", F("BTN", T("USE"):format(ours)), F("BTN", T("USE"):format(them))), "both: pick one with the row's Use buttons")
+I.Use(e, "ours")
+_, now, step = I.Words(Rows("rival")[1])
+eq(step, F("NEXT_SWITCH", them, F("BTN", T("USE"):format(them))), "ours picked: how to let the other do it")
+local d = GloweyClash.state.features[1]
+local row = { kind = "rival", owner = "TestAddon", feature = d, rival = d.rivals[1], addon = "RivalAddon", title = them,
+	status = "both", canUse = false }
+_, _, step = I.Words(row)
+eq(step, F("NEXT_OFF", F("BTN", T("SETTINGS"):format(them)), F("BTN", T("SETTINGS"):format(ours)), F("BTN", T("IGNORE"))),
+	"no Use pair: turn one off, naming both Settings buttons")
+row.rival = { addon = "RivalAddon" }
+_, _, step = I.Words(row)
+eq(step, F("NEXT_OFF", F("OWN", them), F("BTN", T("SETTINGS"):format(ours)), F("BTN", T("IGNORE"))),
+	"no settings opener: its own settings, no button named")
+row.status = "theirs"
+_, _, step = I.Words(row)
+eq(step, F("NEXT_NONE", F("BTN", T("IGNORE"))), "the other does it alone: nothing to do")
+GloweyClash.state.touches.x = { id = "touch:x", kind = "touch", owner = "TestAddon", feature = d, addon = "Mover",
+	verb = "moved", site = "Mover/Mover.lua:44", n = 1 }
+I.Items()
+local tw, _, ts, site = I.Words(GloweyClash.state.touches.x)
+ok(tostring(tw):find("window", 1, true) ~= nil, "a touch row says window, not frame")
+eq(site, "Mover/Mover.lua:44", "the site kept for the tooltip")
+eq(ts, F("NEXT_TOUCH", F("OWN", I.Title("Mover")), F("BTN", T("IGNORE"))), "a touch row's step")
+I.Open()
+local f = GloweyClashWindow
+local siteLine, stepLine = false, false
+for _, fs in pairs(f.lines) do
+	if fs:IsShown() and tostring(fs:GetText()):find("Mover.lua", 1, true) then siteLine = true end
+	if fs:IsShown() and fs:GetText() == ts then stepLine = true end
+end
+eq(siteLine, false, "no 'Seen at' line on the row")
+eq(stepLine, true, "the step drawn under the row")
+local strip
+for _, st in ipairs(f.sites or {}) do if st:IsShown() and st.site == "Mover/Mover.lua:44" then strip = st end end
+ok(strip ~= nil, "a hover strip over the row's name")
+if strip then
+	strip:GetScript("OnEnter")(strip)
+	local all = table.concat(TIPLINES, "|")
+	ok(all:find(T("SITE_HEAD"), 1, true) ~= nil, "the tooltip's heading")
+	ok(all:find("Mover/Mover.lua:44", 1, true) ~= nil, "the file and line in the tooltip")
+end
+for _, r in ipairs(Rows()) do I.Ignore(r, true) end
+I.Paint()
+local shownNow = false
+for _, fs in pairs(f.lines) do
+	if fs:IsShown() and (fs:GetText() == T("NOW_BOTH") or fs:GetText() == ts) then shownNow = true end
+end
+eq(shownNow, false, "hidden rows: no Now line, no step")
+ok(FindButton(f, T("WATCH")) ~= nil, "hidden rows: Show It Again")
+eq(f.thumb:GetWidth(), 4, "the list's thumb is 4 px")
+""")
+    return s
+
+
+@case
+def Host_grip_size():
+    # The shared thumb: 4 px, a 16 px grab (GRIP_PAD 6 each side), 6 px under the mouse.
+    s = State()
+    s.load("Host.lua")
+    s.run(r"""
+local ns = NS_TestAddon
+local along = CreateFrame("ScrollFrame", nil, UIParent)
+local thumb = along:CreateTexture()
+thumb:SetWidth(4)
+local ctl = { range = function() return 100 end, at = function() return 0 end, set = function() end }
+local g = ns.Host.Grip(thumb, along, ctl, 6)
+eq(g and g:GetWidth(), 16, "a 16 px grab round a 4 px thumb")
+g:GetScript("OnEnter")(g)
+eq(thumb:GetWidth(), 6, "6 px under the mouse")
+g:GetScript("OnLeave")(g)
+eq(thumb:GetWidth(), 4, "4 px again")
+""")
+    return s
+
+
+@case
+def Host_words_fall_back():
+    # Reworded standalone lines: the new key's line, else the old key's (a language file not yet
+    # updated), else the new English.
+    s = State()
+    s.ns("TestAddon")
+    s.run(r"""
+NS_TestAddon.L = setmetatable({}, { __index = function(_, k) return k end })
+rawset(NS_TestAddon.L, "Glowey's Plugins", "Плагины Glowey")
+""")
+    s.load("Host.lua")
+    s.run(r"""
+local T = GloweyHost.impl.T
+eq(T("Glowey's Addons", "Glowey's Plugins"), "Плагины Glowey", "only the old line: the old line")
+rawset(NS_TestAddon.L, "Glowey's Addons", "Аддоны Glowey")
+eq(T("Glowey's Addons", "Glowey's Plugins"), "Аддоны Glowey", "the new line once there")
+eq(T("Move Windows", "Move Frames"), "Move Windows", "neither: the new English")
+""")
+    return s
+
+
+@case
+def Guide_key_point():
+    # A tour step's key point: a band under the text, its words in VALUE, its fill and edge in WARN;
+    # the card grows by it; nil, "" or a function returning "" draws none.
+    s = State()
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(r"""
+local ns = NS_TestAddon
+TestAddonDB = {}
+LOADED_ADDONS = { TestAddon = true }
+Fire("ADDON_LOADED", "TestAddon")
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(1)
+ns.Guide.Setup({ name = "Test", db = function() return TestAddonDB end })
+ns.Guide.AddTour("t", { steps = {
+	{ title = "One", text = "Body one.", key = "Click Start to begin." },
+	{ title = "Two", text = "Body one.", key = function() return "" end },
+	{ title = "Three", text = "Body one." },
+} })
+eq(ns.Guide.KeyOf({ key = "x" }), "x", "a string")
+eq(ns.Guide.KeyOf({ key = function() return "y" end }), "y", "a function")
+eq(ns.Guide.KeyOf({ key = "" }), nil, "an empty one: none")
+eq(ns.Guide.KeyOf({ key = function() error("boom") end }), nil, "a failing one: none")
+ok(ns.Guide.Run("t"), "the tour runs")
+local function find(f, seen)
+	seen = seen or {}
+	if type(f) ~= "table" or seen[f] then return nil end
+	seen[f] = true
+	if rawget(f, "key") and rawget(f, "next") then return f end
+	for _, k in ipairs(f.__kids or {}) do local c = find(k, seen) if c then return c end end
+	return nil
+end
+local card = find(UIParent)
+ok(card ~= nil, "the card")
+if not card then return end
+local band = card.key
+local PAINT = {}
+local function watch(t) rawset(t, "SetColorTexture", function(self, r, g, b, a) PAINT[self] = { r, g, b, a } end) end
+watch(band.fill)
+for i = 1, 4 do watch(band.edge[i]) end
+RunTimers(1)
+ok(band:IsShown(), "step 1: the band shows")
+eq(band.text:GetText(), "Click Start to begin.", "its words")
+local c = band.text.__color or {}
+eq(c[1] == 1 and c[2] == 1 and c[3] == 1, true, "in the bright VALUE ink")
+local warn = GloweyHost.impl.INK.WARN
+local fill, edge = PAINT[band.fill] or {}, PAINT[band.edge[1]] or {}
+eq(fill[1] == warn[1] and fill[2] == warn[2] and fill[3] == warn[3], true, "a fill in WARN")
+eq(fill[4], 0.15, "at 0.15")
+eq(edge[4], 0.6, "a 1 px edge in WARN at 0.6")
+eq(band:GetWidth(), 320 - 28, "the card's full inner width")
+eq(band:GetHeight(), 14 + 16, "its words and 8 px padding round them")
+local withKey = card:GetHeight()
+ns.Guide.Next()
+RunTimers(1)
+eq(band:IsShown(), false, "step 2: a function returning '' draws none")
+eq(withKey - card:GetHeight(), 30 + 8, "the card's height counts the band and its gap")
+ns.Guide.Next()
+RunTimers(1)
+eq(band:IsShown(), false, "step 3: no key, no band")
+ns.Guide.Close()
+""")
+    return s
+
+
+UPDATE_SETUP = r"""
+PRINTS = {}
+DEFAULT_CHAT_FRAME.AddMessage = function(_, msg) PRINTS[#PRINTS + 1] = tostring(msg) end
+C_ChatInfo = C_ChatInfo or {}
+C_ChatInfo.SendAddonMessage = function() end
+C_ChatInfo.RegisterAddonMessagePrefix = function() return true end
+VERSIONS = { PluginA = "1.0.0", PluginB = "2.3.4", PluginC = "0.9.0" }
+TITLES = { PluginA = "Glowey's |cffa335eeAlpha|r", PluginB = "Addon |cffa335eeSkins|r (DaylightUI Plugin)", PluginC = "Glowey's Gamma" }
+C_AddOns.GetAddOnMetadata = function(name, field)
+	if field == "Version" then return VERSIONS[name] end
+	if field == "Title" then return TITLES[name] end
+	return nil
+end
+"""
+
+
+def update_state():
+    s = State()
+    s.run(UPDATE_SETUP)
+    for p in ("PluginA", "PluginB", "PluginC"):
+        s.load("Update.lua", p)
+    return s
+
+
+@case
+def Update_one_line():
+    # News heard within the wait: one gold line naming each plugin, its new version and yours, in
+    # load order; the highest version heard wins; nothing before the wait is over; one timer.
+    s = update_state()
+    s.run(r"""
+local S = GloweyUpdate.state
+local pa, pb = S.addons.PluginA.prefix, S.addons.PluginB.prefix
+TIMERS = 0
+local after = C_Timer.After
+C_Timer.After = function(...) TIMERS = TIMERS + 1 return after(...) end
+Fire("CHAT_MSG_ADDON", pb, "V\t2.4.0", "GUILD", "Someone")
+Fire("CHAT_MSG_ADDON", pa, "V\t1.2.0", "GUILD", "Someone")
+Fire("CHAT_MSG_ADDON", pb, "V\t2.5.0", "GUILD", "Someone")
+Fire("CHAT_MSG_ADDON", pb, "V\t2.4.9", "GUILD", "Someone")
+eq(#PRINTS, 0, "nothing said before the wait is over")
+eq(TIMERS, 1, "one wait, however much news")
+RunTimers(GloweyUpdate.impl.WAIT + 1)
+eq(#PRINTS, 1, "one line")
+local line = PRINTS[1] or ""
+local plain = line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+eq(plain, "Newer versions are out: Glowey's Alpha 1.2.0 (you have 1.0.0), Addon Skins 2.5.0 (you have 2.3.4). Update in CurseForge or WowUp.",
+	"both named, in load order, the highest heard, without the tag")
+eq(line:sub(1, 10), "|cfff2b852", "the line in gold")
+ok(line:find("|cffffffffGlowey's Alpha|cfff2b852", 1, true) ~= nil, "names in white")
+Fire("CHAT_MSG_ADDON", pa, "V\t1.3.0", "GUILD", "Someone")
+RunTimers(GloweyUpdate.impl.WAIT + 1)
+eq(#PRINTS, 1, "each plugin told once a session")
+Fire("CHAT_MSG_ADDON", S.addons.PluginC.prefix, "V\t1.0.0", "GUILD", "Someone")
+RunTimers(GloweyUpdate.impl.WAIT + 1)
+eq(#PRINTS, 2, "later news: a line of its own")
+local one = (PRINTS[2] or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+eq(one, "A newer version is out: Glowey's Gamma 1.0.0 (you have 0.9.0). Update in CurseForge or WowUp.", "one plugin: the ONE line")
+""")
+    return s
+
+
+@case
+def Update_switch_off_and_language():
+    s = update_state()
+    s.run(r"""
+local S = GloweyUpdate.state
+PluginADB = { updateCheck = false }
+NS_PluginB.LOCALE = "deDE"
+Fire("CHAT_MSG_ADDON", S.addons.PluginA.prefix, "V\t9.0.0", "GUILD", "Someone")
+Fire("CHAT_MSG_ADDON", S.addons.PluginB.prefix, "V\t9.0.0", "GUILD", "Someone")
+RunTimers(GloweyUpdate.impl.WAIT + 1)
+eq(#PRINTS, 1, "one line")
+local plain = (PRINTS[1] or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+ok(not plain:find("Alpha", 1, true), "a plugin with its switch off is never named")
+eq(plain, "Eine neuere Version ist da: Addon Skins 9.0.0 (du hast 2.3.4). Aktualisieren über CurseForge oder WowUp.",
+	"in the first plugin's language")
+for loc, t in pairs(GloweyUpdate.impl.TEXT) do
+	for key, en in pairs(GloweyUpdate.impl.TEXT.enUS) do
 		local v = t[key]
 		ok(type(v) == "string" and v ~= "", loc .. " has " .. key)
 		if type(v) == "string" then
