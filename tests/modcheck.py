@@ -1753,6 +1753,19 @@ local picked = FindButton(f, T("USE"):format(OURS))
 local other = FindButton(f, T("USE"):format(THEIRS))
 ok(picked and picked.__picked == true and picked.__pick and picked.__pick:IsShown(), "the picked side's button wears the accent gradient")
 ok(picked and picked.__pick and picked.__pick:GetTexture() ~= nil, "with an image under the tint (PaintAccent only tints: no image, nothing drawn)")
+do
+	-- (Filled as Daylight UI's picked chips are: left to right, at 0.9. It was drawn bottom to top at
+	-- 0.6, which ran the gradient the other way from every other accent fill.)
+	local got
+	local A = f.p and f.p.API
+	if A then
+		local was = A.PaintAccent
+		A.PaintAccent = function(tex, alpha, orientation) got = { alpha, orientation } return true end
+		GloweyClash.impl.Paint()
+		A.PaintAccent = was
+	end
+	ok(got and got[1] == 0.9 and got[2] == nil, "the picked fill runs left to right at 0.9, as Daylight UI's chips: " .. tostring(got and got[1]) .. " " .. tostring(got and got[2]))
+end
 ok(other and not other.__picked and not (other.__pick and other.__pick:IsShown()), "the other side's doesn't")
 ok(picked and picked:IsEnabled(), "and stays clickable, not grayed")
 local theirs = f and FindButton(f, T("SETTINGS"):format(THEIRS))

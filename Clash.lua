@@ -1497,11 +1497,13 @@ lib.impl = (function()
 		return f
 	end
 
-	-- The side picked now, shown on its Use button: Daylight UI's accent gradient behind the words
-	-- (API.PaintAccent, 1.18: the player's gradient, else their one color, dark at the bottom),
-	-- the words in full white. Without that call (Host's look, an older Daylight UI) the same
-	-- gradient is drawn from the accent color. The button stays clickable: picking the side
+	-- The side picked now, shown on its Use button: Daylight UI's accent behind the words, filled
+	-- as its own picked chips are (API.PaintAccent, 1.18: the player's gradient left to right, else
+	-- their one color, at 0.9; Options/Widgets.lua W.Chip), the words in full white. Without that
+	-- call (Host's look, an older Daylight UI) the accent color, flat. The button stays clickable: picking the side
 	-- already picked only puts it in place again.
+	local PICK_ALPHA = 0.9
+	I.PICK_ALPHA = PICK_ALPHA
 	local function Picked(p, b, on)
 		local t = b.__pick
 		if on and not t then
@@ -1517,18 +1519,14 @@ lib.impl = (function()
 		if on then
 			local A = p.API
 			local painted = type(A) == "table" and type(A.PaintAccent) == "function"
-				and pcall(A.PaintAccent, t, 0.6, "VERTICAL")
+				and pcall(A.PaintAccent, t, PICK_ALPHA)
 			if not painted then
 				local r, g, bl = 1, 0.82, 0.3
 				if type(A) == "table" and type(A.Accent) == "function" then
 					local ok, ar, ag, ab = pcall(A.Accent)
 					if ok and type(ar) == "number" then r, g, bl = ar, ag, ab end
 				end
-				if type(t.SetGradient) == "function" and type(CreateColor) == "function" then
-					t:SetGradient("VERTICAL", CreateColor(r * 0.45, g * 0.45, bl * 0.45, 0.6), CreateColor(r, g, bl, 0.6))
-				else
-					t:SetColorTexture(r, g, bl, 0.45)
-				end
+				t:SetVertexColor(r, g, bl, PICK_ALPHA)
 			end
 			t:Show()
 			if fs then
