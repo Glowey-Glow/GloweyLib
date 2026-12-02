@@ -11,7 +11,7 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 | `Host.lua` | 15 | Daylight UI's stand-in (settings window, looks, widgets); `ns.Host` | `_G.GloweyHost` |
 | `Hub.lua` | 2 | Folds the plugins into one "Glowey's" entry in Daylight UI's options | `_G.GloweyHub` |
 | `Update.lua` | 2 | "A newer version is out" over addon messages, one line for all the plugins' news (a wait of 8 s, its words in the module); `ns.UpdateGroup()` | `_G.GloweyUpdate` |
-| `Guide.lua` | 2 | Welcome, What's New, tours (a step's `key` point: a band in the warning color under its text), `ns.Guide` and `ns.Pad` (per plugin) | `_G.GloweyGuide` |
+| `Guide.lua` | 4 | Welcome, What's New (with a What's New tour: `spec.news[i].tour`, header of Guide.lua), tours (a step's `key` point: a band in the warning color under its text; `when`, `target`/`open`/`close`), `ns.Guide` and `ns.Pad` (per plugin) | `_G.GloweyGuide` |
 | `TipFallback.lua` | 1 | Item tooltip lines when Daylight UI's tooltips are off; `ns.TipFallback(fn)` | `_G.GloweyTipFallback` |
 | `Locale.lua` | 1 | The text loader: `ns.Locale.New(ADDON, ns, GAME, opts)` makes `ns.L`, `ns.LOCALE`, `ns.Plural`, `ns.GameText`, `ns.GameTagged` | `_G.GloweyLocale` |
 | `Text.lua` | 1 | Letters (CharCount, CutBytes, Fold, UpperFirst), Width, Money, and who: Guid, CharKey; `ns.Text` | `_G.GloweyText` |

@@ -2043,6 +2043,225 @@ ns.Guide.Close()
     return s
 
 
+NEWS_SETUP = r"""
+local ns = NS_TestAddon
+LOG = {}
+local function log(s) LOG[#LOG + 1] = s end
+function FindFrame(test, f, seen)
+	f = f or UIParent
+	seen = seen or {}
+	if type(f) ~= "table" or seen[f] then return nil end
+	seen[f] = true
+	if test(f) then return f end
+	for _, k in ipairs(f.__kids or {}) do local c = FindFrame(test, k, seen) if c then return c end end
+	return nil
+end
+function Note() return FindFrame(function(f) return rawget(f, "main") and rawget(f, "other") and rawget(f, "body") end) end
+function Card() return FindFrame(function(f) return rawget(f, "key") and rawget(f, "next") and rawget(f, "count") end) end
+function Click(b) b:GetScript("OnClick")(b) end
+function Texts()
+	local out = {}
+	FindFrame(function(f)
+		for _, r in ipairs(f.__regions or {}) do
+			if r.GetText and r:IsVisible() and type(r:GetText()) == "string" then out[#out + 1] = r:GetText() end
+		end
+		return false
+	end)
+	return table.concat(out, "\n")
+end
+LIT = CreateFrame("Frame", "LitFrame", UIParent)
+LIT:SetSize(100, 40)
+LIT:SetPoint("CENTER")
+LIT:Show()
+WHEN_OK = true
+NEWS = {
+	{ version = "2.0.0", lines = { "Thing one." }, tour = {
+		{ title = "Lit", text = "On the frame.", key = "Look here.",
+		  target = function() return LIT end,
+		  open = function() log("open1") end, close = function(n) log("close1:" .. tostring(n and n.title)) end },
+		{ title = "Never", text = "When says no.", when = function() return false end, target = function() return LIT end },
+		{ title = "Gone", text = "No target.", target = function() return nil end,
+		  open = function() log("open3") end, close = function() log("close3") end },
+		{ title = "Broken", text = "Open fails.", target = function() return LIT end,
+		  open = function() error("boom") end, close = function() log("close4") end },
+		{ title = "Last", text = "A card.", when = function() return WHEN_OK end },
+	} },
+	{ version = "1.0.0", lines = { "Old thing." } },
+}
+TestAddonDB = { guide = { welcomed = true, newsSeen = "1.0.0", tours = {} } }
+LOADED_ADDONS = { TestAddon = true }
+ns.Guide.Setup({ name = "Test", db = function() return TestAddonDB end, tour = "main", news = NEWS })
+ns.Guide.AddTour("main", { steps = { { title = "M", text = "Main." } } })
+Fire("ADDON_LOADED", "TestAddon")
+"""
+
+
+def news_state():
+    s = State()
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(NEWS_SETUP)
+    return s
+
+
+@case
+def Guide_news_tour_offered():
+    # After an update the note offers Start Tour (main) and Okay; newsSeen is set once, as it shows;
+    # the tour walks the new steps: when() false left out, a missing target or a failing open() left
+    # out silently, the count follows; done, the busy flag is cleared.
+    s = news_state()
+    s.run(r"""
+local ns = NS_TestAddon
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(5)
+local note = Note()
+ok(note and note:IsShown(), "the What's New note shows after the update")
+if not note then return end
+eq(note.main.text:GetText(), "Start Tour", "its main button: Start Tour")
+eq(note.other.text:GetText(), "Okay", "its other: Okay")
+ok(note.other:IsShown(), "both shown")
+eq(TestAddonDB.guide.newsSeen, "2.0.0", "newsSeen set to the newest as it shows")
+ok(Texts():find("Thing one.", 1, true), "the new line is listed")
+eq(DaylightGuides.TestAddon, true, "busy while the note is up")
+Click(note.main)
+eq(note:IsShown(), false, "the note goes")
+ok(ns.Guide.Running(), "the tour runs")
+RunTimers(1)
+local card = Card()
+ok(card and card:IsShown(), "its card")
+if not card then return end
+eq(card.title:GetText(), "Lit", "step 1: the lit frame")
+eq(card.count:GetText(), "1 / 4", "the when() = false step is not counted")
+ok(card.key:IsShown(), "the key band")
+eq(LOG[1], "open1", "open() ran once")
+ns.Guide.Next()
+RunTimers(3)
+eq(card.title:GetText(), "Last", "the missing target and the failing open() steps left out")
+eq(card.count:GetText(), "2 / 2", "the count follows")
+eq(card.next.text:GetText(), "Done", "the last card: Done")
+local log = table.concat(LOG, ",")
+ok(log:find("close1:Gone", 1, true), "close() told the next step (" .. log .. ")")
+ok(log:find("open3", 1, true) and log:find("close3", 1, true), "a left-out step's close() runs after its open()")
+ok(log:find("close4", 1, true), "and the failing open()'s close() too")
+ns.Guide.Back()
+RunTimers(3)
+eq(card.title:GetText(), "Lit", "Back: to the first step")
+ns.Guide.Next()
+RunTimers(3)
+ns.Guide.Next()
+RunTimers(1)
+eq(ns.Guide.Running(), false, "Done ends it")
+eq(TestAddonDB.guide.tours.whatsnew, true, "taken")
+eq(DaylightGuides.TestAddon, nil, "the busy flag cleared")
+-- Another login: no note again (newsSeen set once).
+TestAddonDB.guide.newsSeen = "2.0.0"
+Fire("PLAYER_LOGIN")
+RunTimers(6)
+eq(Note():IsShown(), false, "no second note for the same version")
+""")
+    return s
+
+
+@case
+def Guide_news_tour_only_with_steps():
+    # Okay and Retake Tour as before when no listed version has a tour (or none of its steps can run).
+    s = news_state()
+    s.run(r"""
+local ns = NS_TestAddon
+WHEN_OK = false
+NEWS[1].tour = { { title = "Never", text = "x", when = function() return false end } }
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(5)
+local note = Note()
+ok(note and note:IsShown(), "the note shows")
+if not note then return end
+eq(note.main.text:GetText(), "Okay", "no step can run: Okay is the main button")
+eq(note.other.text:GetText(), "Retake Tour", "and Retake Tour, as before")
+Click(note.main)
+eq(ns.Guide.Running(), false, "no tour")
+NEWS[1].tour = nil
+ns.Guide.News(true)
+eq(Note().main.text:GetText(), "Okay", "an entry without a tour: Okay")
+Click(Note().main)
+-- The options' What's New row offers the tour of the latest versions too.
+NEWS[1].tour = { { title = "Card", text = "A card." } }
+local row
+for _, it in ipairs(ns.Guide.HelpGroup().items) do if it.label == "What's New" then row = it end end
+row.func()
+eq(Note().main.text:GetText(), "Start Tour", "the What's New row offers Start Tour")
+Click(Note().main)
+RunTimers(1)
+eq(ns.Guide.Running(), true, "and runs it")
+eq(Card().title:GetText(), "Card", "a step without a target: a card, never left out")
+ns.Guide.Close()
+-- FindText: the frame holding a visible text, color codes aside; nil for a hidden one.
+local row = CreateFrame("Frame", nil, LIT)
+row:Show()
+local fs = row:CreateFontString(nil, "OVERLAY")
+fs:SetText("|cffffcc00My Label|r")
+eq(ns.Guide.FindText(UIParent, "My Label"), row, "FindText finds the row")
+row:Hide()
+eq(ns.Guide.FindText(UIParent, "My Label"), nil, "not a hidden one")
+eq(ns.Guide.OptionRow("someKey", "My Label"), nil, "OptionRow: nil with no options window")
+""")
+    return s
+
+
+@case
+def Guide_news_tour_esc_and_fight():
+    # Escape skips (the toast names What's New); a fight ends it at once, close() runs.
+    s = news_state()
+    s.run(r"""
+local ns = NS_TestAddon
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(5)
+Click(Note().main)
+RunTimers(1)
+local card = Card()
+ok(ns.Guide.Running(), "running")
+card:GetScript("OnKeyDown")(card, "ESCAPE")
+eq(ns.Guide.Running(), false, "Escape skips it")
+ok(Texts():find("What's New", 1, true) and Texts():find("Tour skipped", 1, true), "the toast names What's New")
+ok(table.concat(LOG, ","):find("close1", 1, true), "close() ran")
+LOG = {}
+ns.Guide.News(true)
+Click(Note().main)
+RunTimers(1)
+ok(ns.Guide.Running(), "running again")
+Fire("PLAYER_REGEN_DISABLED")
+eq(ns.Guide.Running(), false, "a fight ends it")
+ok(table.concat(LOG, ","):find("close1", 1, true), "close() ran in the fight")
+eq(DaylightGuides.TestAddon, nil, "not busy after")
+""")
+    return s
+
+
+@case
+def Guide_news_tour_no_stacking():
+    # Another plugin's guide up: the note waits; its Start Tour refused while one is up.
+    s = news_state()
+    s.run(r"""
+local ns = NS_TestAddon
+DaylightGuides.Other = true
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(12)
+ok(not (Note() and Note():IsShown()), "the note waits while another plugin's guide is up")
+eq(TestAddonDB.guide.newsSeen, "1.0.0", "newsSeen not set while waiting")
+DaylightGuides.Other = nil
+RunTimers(6)
+ok(Note() and Note():IsShown(), "then shows")
+DaylightGuides.Other = true
+Click(Note().main)
+eq(ns.Guide.Running(), false, "Start Tour refused while another guide is up")
+DaylightGuides.Other = nil
+""")
+    return s
+
+
 UPDATE_SETUP = r"""
 PRINTS = {}
 DEFAULT_CHAT_FRAME.AddMessage = function(_, msg) PRINTS[#PRINTS + 1] = tostring(msg) end
