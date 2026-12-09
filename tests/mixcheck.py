@@ -10,8 +10,9 @@ the newest MINOR installed, every guide hearing a fight.
                                                      then all latest releases together
     python -I tests/mixcheck.py A B@v1.2.3 C@latest  just that mix (in that load order)
 
-Exit 1 on any failed check. Released files are read with git show <tag>:<file>; a file a tag
-doesn't hold (one the packager fetched) is skipped and named.
+Exit 1 on any failed check. Released files are read with git show <tag>:<file>; Libs/GloweyLib/*
+(the packager fetches it) from GloweyLib at the tag the release's .pkgmeta pins. Any other file a
+tag doesn't hold is skipped and named.
 """
 import os
 import sys
@@ -20,7 +21,7 @@ import common as C  # noqa: E402
 
 GLOBALS = ["GloweyHost", "GloweyHub", "GloweyUpdate", "GloweyErrorTag", "GloweyGuide", "GloweyTipFallback",
            "GloweyLocale", "GloweyText", "GloweyItems", "GloweySettings", "GloweyAH", "GloweyHandover",
-           "GloweyNotices", "GloweyClash"]
+           "GloweyNotices", "GloweyClash", "GloweyDock"]
 
 SETUP = r"""
 SENT = {}
@@ -29,7 +30,10 @@ PREFIXES = {}
 C_ChatInfo.RegisterAddonMessagePrefix = function(p) PREFIXES[#PREFIXES + 1] = p return true end
 BUGCBS = 0
 BUGFNS = {}
-EventRegistry = { RegisterCallback = function(_, ev, fn) BUGCBS = BUGCBS + 1 BUGFNS[#BUGFNS + 1] = fn end }
+-- Only BugGrabber's event counts: plugins also take other EventRegistry callbacks (bags, chat, bank).
+EventRegistry = { RegisterCallback = function(_, ev, fn)
+	if ev == "BugGrabber.BugGrabbed" then BUGCBS = BUGCBS + 1 BUGFNS[#BUGFNS + 1] = fn end
+end }
 BUGDB = {}
 BugGrabber = { GetDB = function() return BUGDB end }
 TIPPOSTS = {}

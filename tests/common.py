@@ -33,6 +33,7 @@ MODULES = {
     "Handover.lua": "GloweyHandover",
     "Notices.lua": "GloweyNotices",
     "Clash.lua": "GloweyClash",
+    "Dock.lua": "GloweyDock",
 }
 
 
@@ -58,6 +59,16 @@ def latest_tag(name):
     return t[-1] if t else None
 
 
+LIB_DIR = "Libs/GloweyLib/"
+
+
+def pinned_lib(name, tag):
+    """The GloweyLib tag a plugin's release pins in its .pkgmeta (externals Libs/GloweyLib), or None."""
+    meta = git(name, "show", "%s:.pkgmeta" % tag) or ""
+    m = re.search(r"^\s*Libs/GloweyLib:\s*\n(?:\s+\w+:.*\n)*?\s+tag:\s*(\S+)", meta, re.M)
+    return m.group(1) if m else None
+
+
 def read(name, path, tag=None):
     """A plugin's file as text (BOM dropped), from its working copy or a tag; None when missing.
     Libs/GloweyLib/<file> in a working copy is the junction to this repo."""
@@ -70,6 +81,14 @@ def read(name, path, tag=None):
             data = f.read()
     else:
         data = git(name, "show", "%s:%s" % (tag, path), binary=True)
+        if data is None and path.startswith(LIB_DIR):
+            # The tag holds no Libs/GloweyLib (a gitignored junction): the packager fetches it at
+            # the tag the plugin's .pkgmeta pins, so read it from there, as the zip ships it.
+            pin = pinned_lib(name, tag)
+            if pin:
+                data = subprocess.run(["git", "-C", LIB, "show", "%s:%s" % (pin, path[len(LIB_DIR):])],
+                                      capture_output=True)
+                data = data.stdout if data.returncode == 0 else None
         if data is None:
             return None
     text = data.decode("utf-8", "replace")

@@ -54,7 +54,29 @@
 --        (read as it shows). In a fight, or while the note can't show, it tries again `gap` seconds
 --        later (default 20), `tries` times (default 6) this session: a bounded wait, never a poll.
 --        -> true when shown now; false and why ("asked", "not now", "no guide", "waiting", "later",
---        "gave up") otherwise.
+--        "gave up") otherwise. main.reload = true: the main button reloads the interface (the
+--        guide lays the secure key below over it, main's fn running first, in the click).
+--
+--   ns.Handover.Reload(b, before)  (MINOR 2) a plain button that reloads the interface: while the
+--        mouse is on `b`, one shared secure key (SecureActionButtonTemplate, "/reload" macro) lies
+--        over it, so the click is the player's own /reload. before(): run in that click, right
+--        before the reload (false back: no reload). Out of a fight only; b's own OnClick (keyboard,
+--        a controller without Daylight UI, the key not placed) must not call ReloadUI: say "type
+--        /reload" there instead. Reload(b, nil) disarms. -> true when armed.
+--   ns.Handover.ReloadPad(b)  the key placed over b now, for a controller's secure A:
+--        { type = "click", clickbutton = key }, or nil (in a fight, b not armed or not shown)
+--   ns.Handover.ReloadOver(b)  whether the key lies over b now (tests)
+--        Why: on this client addon code can never reload. C_UI.Reload (Blizzard_SharedXML/
+--        InterfaceUtil.lua:1-3) is refused from addon code even inside a real mouse click
+--        ([ADDON_ACTION_BLOCKED] ... 'Reload()', owner's BugGrabber 2026-12-08, from a plain
+--        button's OnClick). The game's own callers are all secure code: AddonList_OnOkay
+--        (Blizzard_AddOnList/AddonList.lua:613-619), the StaticPopups' OnAccept
+--        (Blizzard_StaticPopup_Game/GameDialogDefs.lua:637, :724), the /reload slash command
+--        (Blizzard_ChatFrameBase/Shared/SlashCommands.lua:1441-1443), key bindings
+--        (Blizzard_FrameXML/Bindings_*.xml). A secure "macro" button runs its macrotext through
+--        C_Macro.RunMacroText (Blizzard_FrameXML/SecureTemplates.lua:450-461), so "/reload" there
+--        reaches ReloadUI from the game's own code. Daylight UI does the same (DaylightUI
+--        InstallerUI.lua:696-737, Options/Widgets.lua:5617-5619, 5740-5770).
 --
 -- Based on Essentials BuffManners.lua:86-227 (duiGave: kept with the value, nil = default; given
 -- back only once Daylight UI took the write; a re-entry guard for its own writes; AskSelfBy's
@@ -64,13 +86,13 @@
 -- Core.lua:2658-2790 (ns.Handover: an `off` other than false, `ready`, nothing switched before the
 -- player answered).
 --
--- Shared (MINOR 1): one global, _G.GloweyHandover; the copy with the highest MINOR provides the code
+-- Shared (MINOR 2: Reload, ReloadPad, ReloadOver, main.reload): one global, _G.GloweyHandover; the copy with the highest MINOR provides the code
 -- (lib.impl), called at the time of each call. The get/set functions live for the session in
 -- lib.state.defs; the records in each owner's saved variables.
--- luacheck: read globals C_AddOns C_CVar GetCVar SetCVar InCombatLockdown C_Timer time geterrorhandler
+-- luacheck: read globals C_AddOns C_CVar GetCVar SetCVar InCombatLockdown C_Timer time geterrorhandler CreateFrame UIParent
 
 local ADDON, ns = ...
-local MINOR = 1
+local MINOR = 2
 
 local lib = _G.GloweyHandover
 if type(lib) ~= "table" then
@@ -396,12 +418,14 @@ lib.impl = (function()
 		if store then store.asked[spec.id] = true end
 	end
 
+	-- (fn's own answer comes back: a reload's before() may say no with false.)
 	local function Answer(spec, fn)
-		return function()
+		return function(...)
 			Mark(spec)
 			if type(fn) == "function" then
-				local ok, err = pcall(fn)
-				if not ok then Report(err) end
+				local ok, got = pcall(fn, ...)
+				if not ok then Report(got) return nil end
+				return got
 			end
 		end
 	end
@@ -426,7 +450,7 @@ lib.impl = (function()
 		if not InCombatLockdown() then
 			local other = spec.other
 			local ok, up = pcall(guide.Note, Text(spec.title), Text(spec.body),
-				{ spec.main[1], Answer(spec, spec.main[2]) },
+				{ spec.main[1], Answer(spec, spec.main[2]), reload = spec.main.reload == true or nil },
 				type(other) == "table" and { other[1], Answer(spec, other[2]) } or nil,
 				Answer(spec, spec.onClose))
 			if not ok then Report(up) end
@@ -440,6 +464,172 @@ lib.impl = (function()
 			if S.asking[slot] == tries then lib.impl.AskOnce(spec, tries) end
 		end)
 		return false, "later"
+	end
+
+	-- ---------------------------------------------------------------------------------------------
+	-- Reload from a click (MINOR 2): one secure "/reload" key over the button under the mouse
+	-- ---------------------------------------------------------------------------------------------
+	-- The rules Recipes' SecureOver.lua keeps: the key is UIParent's child, anchored to the screen
+	-- alone at the button's place (nothing of ours is its parent or anchor, so our windows stay free
+	-- in a fight), placed, shown and hidden out of a fight only, put away as the mouse leaves it, as
+	-- the button hides, and at PLAYER_REGEN_DISABLED (the last moment that is allowed). It takes the
+	-- left button on its release whatever the "cast on key down" setting (SecureActionButton_OnClick
+	-- reads useOnKeyDown first: SecureTemplates.lua:792-811). Made at its first use, never at load.
+	-- Its scripts call lib.impl at the time, so a newer copy's code runs them.
+	S.reload = S.reload or {}
+	local RS = S.reload
+	RS.armed = RS.armed or setmetatable({}, { __mode = "k" })   -- [button] = before (or true)
+	RS.hooked = RS.hooked or setmetatable({}, { __mode = "k" })
+
+	local function Fight() return InCombatLockdown() and true or false end
+
+	-- The covered button's own look follows the mouse being on the key (which took the mouse from it).
+	local function Covered(b, on)
+		if not (b and b.GetScript) then return end
+		local fn = b:GetScript(on and "OnEnter" or "OnLeave")
+		if not fn then return end
+		RS.forwarding = true
+		pcall(fn, b)
+		RS.forwarding = nil
+	end
+
+	function I.ReloadAway()
+		local k = RS.key
+		if not k or Fight() then return end
+		local b = RS.button
+		RS.button, RS.pad = nil, nil
+		k:ClearAllPoints()
+		if k:IsShown() then k:Hide() end
+		if b then Covered(b, false) end
+	end
+
+	-- A fight starts: away now, before the lockdown (PLAYER_REGEN_DISABLED fires just before it).
+	function I.ReloadFight()
+		local k = RS.key
+		if not k then return end
+		local b = RS.button
+		RS.button, RS.pad = nil, nil
+		k:ClearAllPoints()
+		k:Hide()
+		if b then Covered(b, false) end
+	end
+
+	function I.ReloadHover(_, on)
+		if on then Covered(RS.button, true) else lib.impl.ReloadAway() end
+	end
+
+	function I.ReloadPress(_, script)
+		local b = RS.button
+		local fn = b and b.GetScript and b:GetScript(script)
+		if fn then pcall(fn, b) end
+	end
+
+	-- Before the game's own click handler: the covered button must still be armed and shown (and,
+	-- for a mouse click, under the mouse; a controller's A placed the key itself: ReloadPad). Then
+	-- before() runs, and the macro stays "/reload" unless before() said false. Otherwise no macro.
+	function I.ReloadPre(self, button)
+		if Fight() then return end
+		local b = RS.button
+		local before = b and RS.armed[b]
+		local go = button == "LeftButton" and before ~= nil and b.IsVisible and b:IsVisible()
+			and (RS.pad == b or (b.IsMouseOver and b:IsMouseOver())) and true or false
+		if go and type(before) == "function" then
+			local ok, got = pcall(before)
+			if not ok then Report(got) elseif got == false then go = false end
+		end
+		self:SetAttribute("macrotext", go and "/reload" or nil)
+		if not go then lib.impl.ReloadAway() end
+	end
+
+	local function Key()
+		if RS.key then return RS.key end
+		if Fight() or type(CreateFrame) ~= "function" then return nil end
+		local ok, k = pcall(CreateFrame, "Button", "GloweyReloadKey", UIParent, "SecureActionButtonTemplate")
+		if not ok or type(k) ~= "table" then return nil end
+		k:SetAttribute("type", "macro")
+		k:SetAttribute("macrotext", "/reload")
+		k:SetAttribute("useOnKeyDown", false)
+		k:RegisterForClicks("LeftButtonUp")
+		k:Hide()
+		k:SetScript("OnEnter", function(self) lib.impl.ReloadHover(self, true) end)
+		k:SetScript("OnLeave", function(self) lib.impl.ReloadHover(self, false) end)
+		k:SetScript("OnMouseDown", function(self) lib.impl.ReloadPress(self, "OnMouseDown") end)
+		k:SetScript("OnMouseUp", function(self) lib.impl.ReloadPress(self, "OnMouseUp") end)
+		k:SetScript("PreClick", function(self, button) lib.impl.ReloadPre(self, button) end)
+		k:RegisterEvent("PLAYER_REGEN_DISABLED")
+		k:SetScript("OnEvent", function() lib.impl.ReloadFight() end)
+		RS.key = k
+		return k
+	end
+
+	-- The key over b, at b's place on the screen. Out of a fight only; true when placed.
+	function I.ReloadPlace(b)
+		if Fight() or not (b and RS.armed[b] ~= nil) then return false end
+		if not (b.IsVisible and b:IsVisible()) or (b.IsEnabled and b:IsEnabled() == false) then return false end
+		local l, bt, w, h = b:GetLeft(), b:GetBottom(), b:GetWidth(), b:GetHeight()
+		if not (l and bt and w and h) or w < 4 or h < 4 then return false end
+		-- (Only over what a scroll frame shows of it; not at all when most of it is scrolled out of
+		-- sight: SecureOver.lua's Shown in Recipes.)
+		local r, t = l + w, bt + h
+		local own = b:GetEffectiveScale() or 1
+		local p = b.GetParent and b:GetParent()
+		while p do
+			if p.GetObjectType and p:GetObjectType() == "ScrollFrame" then
+				local pl, pb, pw, ph = p:GetLeft(), p:GetBottom(), p:GetWidth(), p:GetHeight()
+				if pl and pb and pw and ph then
+					local f = (p:GetEffectiveScale() or 1) / own
+					l, bt = math.max(l, pl * f), math.max(bt, pb * f)
+					r, t = math.min(r, (pl + pw) * f), math.min(t, (pb + ph) * f)
+				end
+			end
+			p = p.GetParent and p:GetParent() or nil
+		end
+		if (r - l) < w * 0.5 or (t - bt) < h * 0.5 then return false end
+		local k = Key()
+		if not k then return false end
+		if RS.button and RS.button ~= b then Covered(RS.button, false) end
+		local scale = own / (UIParent:GetEffectiveScale() or 1)
+		k:ClearAllPoints()
+		k:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", l * scale, bt * scale)
+		k:SetSize((r - l) * scale, (t - bt) * scale)
+		k:SetFrameStrata(b:GetFrameStrata())
+		k:SetFrameLevel((b:GetFrameLevel() or 1) + 5)
+		k:SetAttribute("macrotext", "/reload")
+		RS.button = b
+		k:Show()
+		return true
+	end
+
+	function I.Reload(b, before)
+		if type(b) ~= "table" or type(b.HookScript) ~= "function" then return false end
+		if before == nil or before == false then
+			RS.armed[b] = nil
+			if RS.button == b then lib.impl.ReloadAway() end
+			return false
+		end
+		RS.armed[b] = type(before) == "function" and before or true
+		if not RS.hooked[b] then
+			RS.hooked[b] = true
+			b:HookScript("OnEnter", function(self)
+				if RS.forwarding or RS.armed[self] == nil then return end
+				lib.impl.ReloadPlace(self)
+			end)
+			b:HookScript("OnHide", function(self)
+				if RS.button == self then lib.impl.ReloadAway() end
+			end)
+		end
+		return true
+	end
+
+	function I.ReloadPad(b)
+		if not lib.impl.ReloadPlace(b) then return nil end
+		RS.pad = b
+		return { type = "click", clickbutton = RS.key }
+	end
+
+	function I.ReloadOver(b)
+		local k = RS.key
+		return k ~= nil and b ~= nil and RS.button == b and k:IsShown() and true or false
 	end
 
 	return I

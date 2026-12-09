@@ -21,3 +21,4 @@ AH.lua
 Handover.lua
 Notices.lua
 Clash.lua
+Dock.lua

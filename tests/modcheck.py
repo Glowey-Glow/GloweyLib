@@ -25,6 +25,7 @@ NEW = {
     "AH.lua": ("GloweyAH", "AH"),
     "Handover.lua": ("GloweyHandover", "Handover"),
     "Clash.lua": ("GloweyClash", "Clash"),
+    "Dock.lua": ("GloweyDock", "Dock"),
 }
 
 PRELUDE = r"""
@@ -1317,6 +1318,130 @@ eq(select(2, ns.Handover.AskOnce({ owner = "TestAddon", id = "q", title = "t", b
     return s
 
 
+@case
+def Handover_reload():
+    # The 2026-12-08 bug: a plain button's OnClick calling ReloadUI is refused on this client
+    # ([ADDON_ACTION_BLOCKED] 'Reload()'); the harness (wow.lua) models that. Handover.Reload lays
+    # the secure "/reload" key over the button: the click is the game's own /reload, before() first.
+    s = State()
+    s.load("Handover.lua")
+    s.run(r"""
+local H = NS_TestAddon.Handover
+local fight = false
+InCombatLockdown = function() return fight end
+-- The old way, as the harness's game sees it: blocked, no reload.
+ReloadUI()
+eq(RELOADS, 0, "addon code: no reload")
+eq(#BLOCKED, 1, "addon code: the game's blocked-action error")
+BLOCKED = {}
+ERRORS = {}
+local made = 0
+local cf = CreateFrame
+CreateFrame = function(...) made = made + 1 return cf(...) end
+local b = CreateFrame("Button", nil, UIParent)
+b:SetSize(120, 24)
+b:SetPoint("CENTER")
+local mouse = b
+rawset(b, "IsMouseOver", function(self) return mouse == self end)
+local entered, left = 0, 0
+b:SetScript("OnEnter", function() entered = entered + 1 end)
+b:SetScript("OnLeave", function() left = left + 1 end)
+local ran = {}
+eq(H.Reload(b, function() ran[#ran + 1] = "before" end), true, "armed")
+eq(made, 1, "no key made until it's needed")
+eq(H.ReloadOver(b), false, "not over it before the mouse comes")
+-- The mouse on the button: the key over it, at its place, above it.
+b:GetScript("OnEnter")(b)
+eq(H.ReloadOver(b), true, "the key over the button")
+local k = GloweyReloadKey
+ok(k ~= nil and k.__template == "SecureActionButtonTemplate", "a secure action button")
+eq(k:GetAttribute("type"), "macro", "a macro")
+eq(k:GetAttribute("macrotext"), "/reload", "/reload")
+eq(k:GetAttribute("useOnKeyDown"), false, "on the release")
+eq(k:GetParent(), UIParent, "UIParent's child")
+local _, rel = k:GetPoint(1)
+eq(rel, UIParent, "anchored to the screen, not to the button")
+ok(k:GetFrameLevel() > b:GetFrameLevel(), "above the button")
+-- The click: before() runs, then the game's own /reload.
+k:Click("LeftButton")
+eq(ran[1], "before", "before() ran in the click")
+eq(RELOADS, 1, "reloaded through the secure macro")
+eq(#BLOCKED, 0, "no blocked-action error")
+-- before() saying false: no reload.
+H.Reload(b, function() return false end)
+b:GetScript("OnEnter")(b)
+k:Click("LeftButton")
+eq(RELOADS, 1, "before() false: no reload")
+eq(k:GetAttribute("macrotext"), nil, "and no macro left on the key")
+-- The mouse elsewhere (a key left behind): no reload.
+H.Reload(b, true)
+b:GetScript("OnEnter")(b)
+mouse = nil
+k:Click("LeftButton")
+eq(RELOADS, 1, "the mouse off the button: no reload")
+eq(H.ReloadOver(b), false, "and the key put away")
+-- Right button: nothing.
+mouse = b
+b:GetScript("OnEnter")(b)
+k:Click("RightButton")
+eq(RELOADS, 1, "right button: no reload")
+-- The mouse leaving the key: away, the button's own OnLeave runs.
+b:GetScript("OnEnter")(b)
+local was = left
+k:GetScript("OnLeave")(k)
+eq(H.ReloadOver(b), false, "left: away")
+ok(left > was, "the button's look left too")
+-- The button hiding: away.
+b:GetScript("OnEnter")(b)
+b:Hide()
+eq(H.ReloadOver(b), false, "button hidden: away")
+b:Show()
+-- A fight starts: away before the lockdown; none placed in one.
+b:GetScript("OnEnter")(b)
+Fire("PLAYER_REGEN_DISABLED")
+eq(H.ReloadOver(b), false, "a fight: away")
+fight = true
+b:GetScript("OnEnter")(b)
+eq(H.ReloadOver(b), false, "never placed in a fight")
+eq(H.ReloadPad(b), nil, "nor for a controller")
+fight = false
+-- A controller's A (Daylight UI's secure key: { type = "click", clickbutton }): the key reloads.
+mouse = nil
+local a = H.ReloadPad(b)
+ok(type(a) == "table" and a.type == "click" and a.clickbutton == k, "a click on the key")
+local twin = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
+for kk, v in pairs(a) do twin:SetAttribute(kk, v) end
+twin:Click("LeftButton")
+eq(RELOADS, 2, "the controller's A reloads")
+-- Disarmed: nothing.
+H.Reload(b, nil)
+mouse = b
+b:GetScript("OnEnter")(b)
+eq(H.ReloadOver(b), false, "disarmed: no key")
+eq(#BLOCKED, 0, "never the blocked-action error")
+""")
+    return s
+
+
+@case
+def Handover_reload_ask_flag():
+    # AskOnce hands main.reload to the guide, and main's own answer comes back (false: no reload).
+    s = State()
+    s.load("Handover.lua")
+    s.run(r"""
+local H = NS_TestAddon.Handover
+TestAddonDB = {}
+local LAST
+NS_TestAddon.Guide = { Note = function(title, body, main, other, onClose) LAST = { main = main } return true end }
+H.AskOnce({ owner = "TestAddon", id = "r", title = "t", body = "b", main = { "Go", function(x) if x == 1 then return false end return true end, reload = true } })
+eq(LAST.main.reload, true, "reload handed to the guide")
+eq(LAST.main[2](1), false, "main's answer comes back")
+H.AskOnce({ owner = "TestAddon", id = "s", title = "t", body = "b", main = { "Go", function() end } })
+eq(LAST.main.reload, nil, "no reload unless asked")
+""")
+    return s
+
+
 # ---------------------------------------------------------------------------------------------
 # Clash: other addons overlapping ours, the window and the login note
 # ---------------------------------------------------------------------------------------------
@@ -2601,6 +2726,8 @@ def Notices_dev_toc_registers_nothing():
 # Two copies: the newest wins, either load order
 # ---------------------------------------------------------------------------------------------
 STATE_SETUP = {
+    "Dock.lua": ("", "local res = NS_PluginB.Dock.SolveSides({ host = { l = 0, r = 960, t = 700, b = 80 }, screen = { w = 1920, h = 1080 }, panes = { { id = 'a', w = 340 } } }) "
+                 "eq(res.a.mode, 'docked', 'solved through the second plugin')"),
     # A piece of state made through the first copy, checked through the second plugin after.
     "Items.lua": ("C_Item.IsItemDataCachedByID = function() return false end "
                   "HEARD = 0 NS_PluginA.Items.Want(5, 'a', function() HEARD = HEARD + 1 end)",
@@ -2660,6 +2787,79 @@ for _name in NEW:
 
 
 # ---------------------------------------------------------------------------------------------
+# Dock: the layout around a host window (pure parts)
+# ---------------------------------------------------------------------------------------------
+DOCK_PRE = r"""
+local D = NS_PluginA.Dock
+HOST = { l = 16, r = 976, t = 652, b = 32 }
+SCREEN = { w = 1920, h = 768 }
+function Solve(t)
+	t.host = t.host or HOST
+	t.screen = t.screen or SCREEN
+	return D.Solve(t)
+end
+"""
+
+
+@case
+def Dock_sides():
+    s = State()
+    s.load("Dock.lua", "PluginA")
+    s.run(DOCK_PRE + r"""
+local r = Solve({ seam = 6, panes = { { id = "gear", w = 340 } } })
+eq(r.gear.mode, "docked", "room on the right: docked")
+eq(r.gear.side, "right", "on the right")
+eq(r.gear.rect.l, 976 - 6, "flush: tucked into the host's border (one shared line)")
+eq(r.gear.rect.t, 652, "tops level"); eq(r.gear.rect.b, 32, "bottoms level")
+r = Solve({ host = { l = 1500, r = 1900, t = 652, b = 32 }, panes = { { id = "gear", w = 340 } } })
+eq(r.gear.side, "left", "no room on the right: the left")
+eq(r.gear.rect.r, 1500, "its right edge on the host's left")
+r = Solve({ host = { l = 200, r = 1700, t = 652, b = 32 }, panes = { { id = "gear", w = 340 } } })
+eq(r.gear.mode, "tab", "no room on either side: folded to its tab"); eq(r.gear.forced, true, "folded by the dock, not the player")
+eq(r.gear.side, "right", "the tab on the right top corner")
+r = Solve({ host = { l = 0, r = 1920, t = 652, b = 32 }, panes = { { id = "gear", w = 340 } } })
+eq(r.gear.mode, "loose", "not even a tab fits: loose")
+r = Solve({ panes = { { id = "gear", w = 340, folded = true } } })
+eq(r.gear.mode, "tab", "the player's fold"); eq(r.gear.forced, false, "not forced")
+r = Solve({ panes = { { id = "a", w = 300 }, { id = "b", w = 300 } } })
+eq(r.a.rect.l, 976, "first pane next to the host"); eq(r.b.rect.l, 1276, "second after it, flush")
+r = Solve({ panes = { { id = "gear", w = 340 } }, obstacles = { { l = 984, r = 1500, t = 600, b = 100 } } })
+eq(r.gear.mode, "tab", "a Daylight UI window on the right, no room on the left: it folds, never covering the window")
+eq(r.gear.side, "right", "its tab at the host's right top corner")
+r = Solve({ host = { l = 600, r = 1200, t = 652, b = 32 }, panes = { { id = "gear", w = 340 } }, obstacles = { { l = 1208, r = 1700, t = 600, b = 100 } } })
+eq(r.gear.side, "left", "a window on the right: the left")
+""")
+    return s
+
+
+@case
+def Dock_neighbor():
+    s = State()
+    s.load("Dock.lua", "PluginA")
+    s.run(DOCK_PRE + r"""
+-- The screenshot's case in UIParent units: room for the host + the profession window, not + Gear too.
+local host = { l = 8, r = 652, t = 625, b = 55 }
+local screen = { w = 1082, h = 640 }
+local r, spot = Solve({ host = host, screen = screen, panes = { { id = "gear", w = 228 } }, neighbor = { w = 402, h = 536 } })
+eq(r.gear.mode, "tab", "Gear folds before the profession window is pushed"); eq(r.gear.forced, true, "folded by the dock")
+ok(spot ~= nil, "the profession window has a spot")
+eq(spot and spot.x, 652 - 1 + 14 + 8, "beside the group (host + tab) and Room.GAP away")
+eq(spot and spot.top, 625, "tops level")
+r, spot = Solve({ panes = { { id = "gear", w = 340 } }, neighbor = { w = 500, h = 400 } })
+eq(r.gear.mode, "docked", "room for both: Gear stays docked")
+eq(spot and spot.x, 976 + 340 + 8, "beside Gear")
+r, spot = Solve({ host = { l = 1300, r = 1900, t = 652, b = 32 }, neighbor = { w = 500, h = 400 } })
+eq(spot and spot.side, "left", "no room on the right: the left")
+eq(spot and spot.x, 1300 - 8 - 500, "its right edge GAP from the host's left")
+r, spot = Solve({ host = { l = 400, r = 1500, t = 652, b = 32 }, neighbor = { w = 500, h = 400 } })
+eq(spot, nil, "fits nowhere: stays where it is")
+local x, top = D.SolveNeighbor({ l = 16, r = 976, t = 900, b = 32 }, 900, 300, 200, SCREEN)
+eq(top, 768, "kept on the screen at the top")
+""")
+    return s
+
+
+# ---------------------------------------------------------------------------------------------
 # Load: nothing but registering
 # ---------------------------------------------------------------------------------------------
 @case
@@ -2682,7 +2882,7 @@ eq(TIMERS, 0, "timers started at load")
 local n = 0 for _, set in pairs(EVENTS_T) do for _ in pairs(set) do n = n + 1 end end
 eq(n, 0, "events registered at load")
 eq(next(NS_GloweyLib), nil, "the dev .toc's GloweyLib binds nothing")
-for _, k in ipairs({ "Locale", "Text", "Items", "Settings", "AH", "Handover", "Clash" }) do ok(NS_PluginA[k] ~= nil, "ns." .. k .. " bound") end
+for _, k in ipairs({ "Locale", "Text", "Items", "Settings", "AH", "Handover", "Clash", "Dock" }) do ok(NS_PluginA[k] ~= nil, "ns." .. k .. " bound") end
 """)
     return s
 

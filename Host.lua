@@ -39,7 +39,12 @@
 -- words say addons and windows ("Glowey's Addons", "Move Windows": T(key, old) shows the old key's
 -- line while a language file has only that), and Grip's grab is 16 px round a 4 px thumb (GRIP_PAD 6);
 -- MINOR 16, those words cut to the facts (the 2026-12-02 concise rule, T(new, old) again) and a
--- line's keyword in the game's gold (I.Pop: the lock command, the window's name).
+-- line's keyword in the game's gold (I.Pop: the lock command, the window's name);
+-- MINOR 17, the settings window fits the screen (its height the screen's less a margin, scaled down
+-- where even its least height does not fit, never below the smallest text size: I.Fit, on
+-- UI_SCALE_CHANGED and DISPLAY_SIZE_CHANGED), its list of pages scrolls inside it (w.railScroll,
+-- clipped, with its own thumb: Grip), a row's description under a choice box or button runs the
+-- row's whole width; and GloweyLib's Dock.lua (MINOR 1) is new beside it.
 -- With Daylight UI they use its public API first,
 -- and a few of its inside parts (Motion, Sound, Pad, Win.Feel / Win.Room) only after a type check,
 -- a version check (I.DuiAtLeast) and a pcall, with a fallback of the game's own.
@@ -60,7 +65,7 @@
 -- luacheck: read globals IsMouseButtonDown
 
 local ADDON, ns = ...
-local MINOR = 16
+local MINOR = 17
 
 local lib = _G.GloweyHost
 if type(lib) ~= "table" then
@@ -2559,6 +2564,10 @@ lib.impl = (function()
 	-- ---------------------------------------------------------------------------------------------
 
 	local WIN_W, WIN_H, RAIL_W, PAD = 780, 560, 190, 16
+	-- (MINOR 17, I.Fit: the window's height is the screen's less FIT_MARGIN above and below, between
+	-- FIT_MIN_H and FIT_MAX_H; where even FIT_MIN_H (or WIN_W) does not fit, the whole window is scaled
+	-- down, never below FIT_MIN_SCALE: its small text (12) no smaller than the tiny size (10).)
+	local FIT_MARGIN, FIT_MIN_H, FIT_MAX_H = 32, 420, 900
 
 	-- The plugins' texts name Daylight UI's command ("/dui unlock"); here it is /glowey.
 	local function Words(text)
@@ -2698,18 +2707,33 @@ lib.impl = (function()
 		w.close:SetPoint("TOPRIGHT", -12, -14)
 		-- Blizzard Style: the name in the title bar, the X up there with it, the heading put away.
 		I.Chrome(w, { title = function() return lib.impl.T("Glowey's Addons", "Glowey's Plugins") end, close = w.close, hide = { w.title } })
-		w.rail = CreateFrame("Frame", nil, w)
-		w.rail:SetPoint("TOPLEFT", PAD, -48)
-		w.rail:SetPoint("BOTTOMLEFT", PAD, PAD)
-		w.rail:SetWidth(RAIL_W)
+		-- The list of pages (MINOR 17): its own scroll area, clipped to the window (a ScrollFrame
+		-- clips its child), scrolled by the wheel and its own thumb (dragged, or its track clicked:
+		-- Grip). w.rail is the list itself, as tall as its entries.
+		w.railScroll = CreateFrame("ScrollFrame", nil, w)
+		w.railScroll:SetPoint("TOPLEFT", PAD, -48)
+		w.railScroll:SetPoint("BOTTOMLEFT", PAD, PAD)
+		w.railScroll:SetWidth(RAIL_W)
+		w.railScroll:EnableMouseWheel(true)
+		w.rail = CreateFrame("Frame", nil, w.railScroll)
+		w.rail:SetSize(RAIL_W, 10)
+		w.railScroll:SetScrollChild(w.rail)
+		w.railScroll:SetScript("OnMouseWheel", function(self, d)
+			local max = math.max(0, (w.rail:GetHeight() or 0) - (self:GetHeight() or 0))
+			self:SetVerticalScroll(math.max(0, math.min(max, self:GetVerticalScroll() - d * 44)))
+		end)
+		w.railScroll:SetScript("OnVerticalScroll", function() lib.impl.RailThumb() end)
+		w.railThumb = w:CreateTexture(nil, "OVERLAY")
+		w.railThumb:SetColorTexture(1, 1, 1, 0.18)
+		w.railThumb:SetWidth(4)
 		w.railButtons = {}
 		w.line = w:CreateTexture(nil, "ARTWORK")
 		w.line:SetColorTexture(1, 1, 1, 0.08)
-		w.line:SetPoint("TOPLEFT", w.rail, "TOPRIGHT", 8, 0)
-		w.line:SetPoint("BOTTOMLEFT", w.rail, "BOTTOMRIGHT", 8, 0)
+		w.line:SetPoint("TOPLEFT", w.railScroll, "TOPRIGHT", 8, 0)
+		w.line:SetPoint("BOTTOMLEFT", w.railScroll, "BOTTOMRIGHT", 8, 0)
 		w.line:SetWidth(1)
 		w.scroll = CreateFrame("ScrollFrame", nil, w)
-		w.scroll:SetPoint("TOPLEFT", w.rail, "TOPRIGHT", 22, 0)
+		w.scroll:SetPoint("TOPLEFT", w.railScroll, "TOPRIGHT", 22, 0)
 		w.scroll:SetPoint("BOTTOMRIGHT", -PAD - 8, PAD + 30)
 		w.scroll:EnableMouseWheel(true)
 		w.body = CreateFrame("Frame", nil, w.scroll)
@@ -2725,8 +2749,8 @@ lib.impl = (function()
 		-- Blizzard Style: insets round the rail and the page (ButtonFrameTemplate's Inset).
 		w.railInset = I.Inset(w)
 		if w.railInset then
-			w.railInset:SetPoint("TOPLEFT", w.rail, "TOPLEFT", -6, 6)
-			w.railInset:SetPoint("BOTTOMRIGHT", w.rail, "BOTTOMRIGHT", 6, -6)
+			w.railInset:SetPoint("TOPLEFT", w.railScroll, "TOPLEFT", -6, 6)
+			w.railInset:SetPoint("BOTTOMRIGHT", w.railScroll, "BOTTOMRIGHT", 6, -6)
 		end
 		w.pageInset = I.Inset(w)
 		if w.pageInset then
@@ -2740,14 +2764,92 @@ lib.impl = (function()
 		w.reload = A.Button(w, T("Reload"), 22)
 		w.reload:SetWidth(90)
 		w.reload:SetPoint("BOTTOMRIGHT", -PAD, PAD)
-		w.reload:SetScript("OnClick", function() ReloadUI() end)
+		-- (Addon code can't reload on this client: Handover.lua's "Reload from a click". The mouse's
+		-- click lands on its secure "/reload" key when a plugin with Handover.lua runs; the button's
+		-- own click only says how.)
+		w.reload:SetScript("OnClick", function()
+			w.note:SetText(T("Some changes take a reload.") .. " /reload")
+		end)
+		local HO = rawget(_G, "GloweyHandover")
+		if type(HO) == "table" and type(HO.api) == "table" and type(HO.api.Reload) == "function" then
+			HO.api.Reload(w.reload, true)
+		end
 		w.reload:Hide()
 		w.pools = {}
-		w:SetScript("OnShow", function() lib.impl.Repaint() end)
+		w:SetScript("OnShow", function() lib.impl.Fit() lib.impl.Repaint() end)
+		-- (The screen's size or the UI scale changed: fitted again while it shows; else at its next
+		-- opening, OnShow. Events only.)
+		w.fit = CreateFrame("Frame", nil, w)
+		w.fit:RegisterEvent("UI_SCALE_CHANGED")
+		w.fit:RegisterEvent("DISPLAY_SIZE_CHANGED")
+		w.fit:SetScript("OnEvent", function()
+			if not w:IsShown() then return end
+			lib.impl.Fit()
+			lib.impl.RepaintSoon()
+		end)
 		w:SetScript("OnHide", function() if S.menu then S.menu:Hide() end end)
 		w:Hide()
 		if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "GloweyOptions") end
 		return w
+	end
+
+	-- The window fitted to the screen (MINOR 17): as tall as the screen less FIT_MARGIN above and
+	-- below (FIT_MIN_H to FIT_MAX_H); where that is under FIT_MIN_H, or the screen is narrower than
+	-- the window, scaled down to fit, never below FIT_MIN_SCALE (the small text no smaller than the
+	-- tiny size). Clamped to the screen as ever, so a window dragged near an edge comes back in.
+	local FIT_MIN_SCALE = SIZES.tiny / SIZES.small
+	function I.Fit()
+		local w = S.win
+		if not w then return end
+		local sh, sw = UIParent:GetHeight(), UIParent:GetWidth()
+		if type(sh) ~= "number" or type(sw) ~= "number" or sh <= 0 or sw <= 0 then return end
+		local roomH, roomW = sh - FIT_MARGIN * 2, sw - FIT_MARGIN * 2
+		local k = math.min(1, roomH / FIT_MIN_H, roomW / WIN_W)
+		k = math.max(FIT_MIN_SCALE, k)
+		local h = math.floor(math.max(FIT_MIN_H, math.min(FIT_MAX_H, roomH / k)))
+		if math.abs((w:GetScale() or 1) - k) > 0.001 then w:SetScale(k) end
+		if math.abs((w:GetHeight() or 0) - h) > 0.5 then w:SetHeight(h) end
+		w:SetWidth(WIN_W)
+		S.fitK, S.fitH = k, h
+	end
+
+	-- The list of pages' thumb (MINOR 17), as the page's (I.Thumb), in the gap before the line.
+	function I.RailThumb()
+		local w = S.win
+		local sc = w and w.railScroll
+		if not sc then return end
+		local view, full = sc:GetHeight() or 1, w.rail:GetHeight() or 1
+		if full <= view + 1 then
+			sc:SetVerticalScroll(0)
+			w.railThumb:Hide()
+			I.Grip(w.railThumb, sc, nil, 6)
+			return
+		end
+		local max = full - view
+		if (sc:GetVerticalScroll() or 0) > max then sc:SetVerticalScroll(max) end
+		local h = math.max(24, view * view / full)
+		local y = (sc:GetVerticalScroll() or 0) / max * (view - h)
+		w.railThumb:ClearAllPoints()
+		w.railThumb:SetPoint("TOPRIGHT", sc, "TOPRIGHT", 6, -y)
+		w.railThumb:SetHeight(h)
+		w.railThumb:Show()
+		w.railThumb:SetAlpha(I.ScrollArt(w.railThumb, sc, -4.5) and 0 or 1)
+		I.Grip(w.railThumb, sc, nil, 6)
+	end
+
+	-- An entry of the list brought into view (the controller's cursor on it, or the page picked).
+	function I.RailShow(b)
+		local w = S.win
+		local sc = w and w.railScroll
+		if not (sc and b) then return end
+		local top = b.railY or 0
+		local view, cur = sc:GetHeight() or 0, sc:GetVerticalScroll() or 0
+		local full = w.rail:GetHeight() or 0
+		local want = cur
+		if top < cur then want = top
+		elseif top + 22 > cur + view then want = top + 22 - view end
+		want = math.max(0, math.min(math.max(0, full - view), want))
+		if math.abs(want - cur) > 0.5 then sc:SetVerticalScroll(want) end
 	end
 
 	function I.Thumb()
@@ -2775,6 +2877,7 @@ lib.impl = (function()
 	function I.Rail(entries)
 		local w = S.win
 		local y = 0
+		local picked
 		entries = entries or Entries()
 		for i, e in ipairs(entries) do
 			local b = w.railButtons[i]
@@ -2788,7 +2891,11 @@ lib.impl = (function()
 				b.icon:SetPoint("LEFT", 2, 0)
 				b.text = A.Text(b, "body", "LEFT")
 				b.text:SetWordWrap(false)
-				b:SetScript("OnEnter", function(self) if not self.picked and self.pick then self.hi:SetColorTexture(1, 1, 1, 0.06) end end)
+				b:SetScript("OnEnter", function(self)
+					-- (A controller's cursor reaches entries out of view too: brought into view.)
+					lib.impl.RailShow(self)
+					if not self.picked and self.pick then self.hi:SetColorTexture(1, 1, 1, 0.06) end
+				end)
 				b:SetScript("OnLeave", function(self) if not self.picked then self.hi:SetColorTexture(0, 0, 0, 0) end end)
 				b:SetScript("OnClick", function(self)
 					if not self.pick then return end
@@ -2826,7 +2933,9 @@ lib.impl = (function()
 			b.text:SetPoint("RIGHT", -4, 0)
 			b:SetPoint("TOPLEFT", 0, -y)
 			b:SetPoint("TOPRIGHT", 0, -y)
+			b.railY = y
 			b.picked = b.pick ~= nil and b.pick == S.page
+			if b.picked then picked = b end
 			local r, g, bb = A.Accent()
 			b.hi:SetColorTexture(r, g, bb, b.picked and 0.2 or 0)
 			if b.pick then Ink(b.text, b.picked and "VALUE" or "TEXT") end
@@ -2834,6 +2943,14 @@ lib.impl = (function()
 			y = y + 22
 		end
 		for i = #entries + 1, #w.railButtons do w.railButtons[i]:Hide() end
+		-- (The list as tall as its entries: its scroll area shows what fits, the thumb the rest.)
+		if w.railScroll then
+			w.rail:SetHeight(math.max(1, y))
+			I.RailThumb()
+			-- (A page opened from elsewhere, /glowey or a plugin's button: its entry in view.)
+			if picked and S.railFor ~= S.page then I.RailShow(picked) end
+			S.railFor = S.page
+		end
 	end
 
 	-- The page picked now: its record (nil for General) and its definition.
@@ -3182,8 +3299,11 @@ lib.impl = (function()
 			f.button:SetScript("OnClick", function(self)
 				A.Menu(self, order, values, cur, function(key) Put(key) end, bw, { fontOf = item.fontOf })
 			end)
-			f.desc:SetPoint("TOPLEFT", 0, -20)
-			h = math.max(22, 20 + Height(f.desc, width - bw - 10, desc))
+			-- (MINOR 17: under the choice box, the row's whole width: a line that fits is not wrapped
+			-- for want of the box's room beside it.)
+			f.desc:SetPoint("TOPLEFT", 0, -26)
+			local dh = Height(f.desc, width, desc)
+			h = dh > 0 and 26 + dh or 22
 		elseif kind == "color" then
 			f.label:SetText(label)
 			Ink(f.label, "VALUE")
@@ -3207,8 +3327,9 @@ lib.impl = (function()
 				f.button:SetText(text)
 				f.button.FitWidth(110)
 				f.button:SetPoint("TOPRIGHT")
-				f.desc:SetPoint("TOPLEFT", 0, -20)
-				h = math.max(22, 20 + Height(f.desc, width - f.button:GetWidth() - 12, desc))
+				f.desc:SetPoint("TOPLEFT", 0, -26)
+				local dh = Height(f.desc, width, desc)
+				h = dh > 0 and 26 + dh or 22
 			else
 				f.label:Hide()
 				f.button:SetText(label)

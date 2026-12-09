@@ -8,9 +8,9 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 | Module | MINOR | What it is | Shared global |
 |---|---|---|---|
 | `ErrorTag.lua` | 1 | Tags a plugin's BugGrabber errors with its name and version | `_G.GloweyErrorTag` |
-| `Host.lua` | 15 | Daylight UI's stand-in (settings window, looks, widgets); `ns.Host` | `_G.GloweyHost` |
-| `Hub.lua` | 2 | Folds the plugins into one "Glowey's" entry in Daylight UI's options | `_G.GloweyHub` |
-| `Update.lua` | 2 | "A newer version is out" over addon messages, one line for all the plugins' news (a wait of 8 s, its words in the module); `ns.UpdateGroup()` | `_G.GloweyUpdate` |
+| `Host.lua` | 17 | Daylight UI's stand-in (settings window, fitted to the screen; looks, widgets); `ns.Host` | `_G.GloweyHost` |
+| `Hub.lua` | 4 | Folds the plugins into one "Glowey's" entry in Daylight UI's options | `_G.GloweyHub` |
+| `Update.lua` | 3 | "A newer version is out" over addon messages, one line for all the plugins' news (a wait of 8 s, its words in the module); `ns.UpdateGroup()` | `_G.GloweyUpdate` |
 | `Guide.lua` | 4 | Welcome, What's New (with a What's New tour: `spec.news[i].tour`, header of Guide.lua), tours (a step's `key` point: a band in the warning color under its text; `when`, `target`/`open`/`close`), `ns.Guide` and `ns.Pad` (per plugin) | `_G.GloweyGuide` |
 | `TipFallback.lua` | 1 | Item tooltip lines when Daylight UI's tooltips are off; `ns.TipFallback(fn)` | `_G.GloweyTipFallback` |
 | `Locale.lua` | 1 | The text loader: `ns.Locale.New(ADDON, ns, GAME, opts)` makes `ns.L`, `ns.LOCALE`, `ns.Plural`, `ns.GameText`, `ns.GameTagged` | `_G.GloweyLocale` |
@@ -18,9 +18,10 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 | `Items.lua` | 1 | Waiting for item data (the event only while anything waits), Name, Info; `ns.Items` | `_G.GloweyItems` |
 | `Settings.lua` | 1 | The cached settings reader: `ns.Settings.New(ADDON, DEFAULTS)` | `_G.GloweySettings` |
 | `AH.lua` | 2 | Who uses the Auction House (`Claim` / `Busy`), Daylight UI's Auction House, the house key; `ns.AH` | `_G.GloweyAH` (claims: `_G.GloweyAHBusy`) |
-| `Handover.lua` | 1 | Taking another addon's (or Daylight UI's, or a CVar's) setting and giving it back exactly; the ask-once question; `ns.Handover` | `_G.GloweyHandover` |
+| `Handover.lua` | 2 | Taking another addon's (or Daylight UI's, or a CVar's) setting and giving it back exactly; the ask-once question; a button that reloads (secure /reload key); `ns.Handover` | `_G.GloweyHandover` |
 | `Notices.lua` | 1 | One notice for the whole suite at login: with Mastercraft loaded, that it was deemed predatory and is no longer supported (popup and chat line, once) | `_G.GloweyNotices` |
-| `Clash.lua` | 2 | Other addons that do our jobs, claim our commands or keys, or move our frames: found at login, one "Overlaps With Other Addons" window with a choice each, a login note when something is new; `ns.Clash`, `ns.ClashGroup()` | `_G.GloweyClash` |
+| `Clash.lua` | 4 | Other addons that do our jobs, claim our commands or keys, or move our frames: found at login, one "Overlaps With Other Addons" window with a choice each, a login note when something is new; `ns.Clash`, `ns.ClashGroup()` | `_G.GloweyClash` |
+| `Dock.lua` | 2 | What docks around a host window (the Auction House): panes flush on a side sharing its border, tabs at the nearest corner, extras, and a neighbor window beside the group that goes home; obstacles; `ns.Dock` | `_G.GloweyDock` |
 
 ## How a plugin embeds it
 
@@ -128,6 +129,10 @@ times when it can't show (a bounded wait, never a poll). Replaces Essentials Buf
 :95-227 (duiGave) and :240-266 (AskSelfBy), Fishing Core.lua:2503-2563, Recipes Tips.lua:346-390,
 Gear Overlap.lua:118-266 (its State/Took/Apply), Addon Skins Core.lua:2658-2790 (ns.Handover's
 engine; its Choices.lua window stays) (about 350 lines).
+`Reload(button, before)` (MINOR 2): addon code can't reload on this client, so a shared secure
+"/reload" macro key lies over the button while the mouse is on it (out of a fight), before() running
+first in that click; `ReloadPad(button)` hands a controller's secure A the same key. The button's own
+click must not call ReloadUI: say "type /reload" there.
 
 **Clash** (`Clash.lua`). Each plugin declares the jobs it does, in a file of its own loaded last
 (`Clashes.lua`): `ns.Clash.Declare(ADDON, { id, label, page, rivals = { { addon, name, options,
