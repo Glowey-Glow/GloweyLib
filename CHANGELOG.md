@@ -3,6 +3,10 @@
 Each module carries its own MINOR (the version that counts in game); the tag is the release the
 plugins pin in their .pkgmeta.
 
+## 1.3.0
+
+- Guide MINOR 5: What's New compares versions by number. A last-read version that's no longer in the list (a build renamed before its release) lists only what's newer, never every release; the Help card's list stays the newest 3.
+
 ## 1.2.0
 
 - Dock.lua MINOR 2 (new): one layout for what docks around a host window (the Auction House: Daylight UI's, DaylightMogul's or the game's). Panes (`ns.Dock.Pane`) sit flush on a side, sharing the host's border line (`Dock.Seam`), full height, in order; a pane that doesn't fit folds to its tab at the host's nearest top corner; Obstacles: Daylight UI's windows and fixed frames (quest tracker with its list, minimap, info panel, meter, threat, bags, bank, from `API.GetFrame`) and open game panels (GetUIPanel), with or without Daylight UI. Extras (`Dock.Extra`, Glowey's Recipes' shop strip) count in the group's box; a neighbor (`Dock.Neighbor`, Recipes' profession window) stands beside the group, tops level, Daylight UI's window gap away, right first, and goes home when the host closes unless dragged (`Dock.NeighborDragged`). Where the screen is too narrow for the neighbor, panes fold first. Events and HookScript only, no polling; Daylight UI's window room through me.Hook on Win.Room.Lay; no hooksecurefunc. tests: modcheck Dock_sides, Dock_neighbor; mixcheck counts GloweyDock.

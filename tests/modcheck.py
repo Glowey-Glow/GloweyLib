@@ -2289,6 +2289,36 @@ eq(Note():IsShown(), false, "no second note for the same version")
 
 
 @case
+def Guide_news_renamed_version():
+    # The last read version is gone from the list (a pre-release build called 6.0.0, released as
+    # 5.1.0; owner's What's New listed every release back to 2.2.0, 2026-12-08): nothing older than
+    # it is listed; a version newer than it still is; the Help card's list shows the newest 3.
+    s = news_state()
+    s.run(r"""
+local ns = NS_TestAddon
+for i = #NEWS, 1, -1 do NEWS[i] = nil end
+for _, v in ipairs({ "5.1.0", "5.0.0", "3.2.0", "3.1.0", "3.0.2", "3.0.0", "2.5.0" }) do
+	NEWS[#NEWS + 1] = { version = v, lines = { "Line of " .. v .. "." } }
+end
+TestAddonDB.guide.newsSeen = "6.0.0"
+ns.Guide.News(false)
+ok(not (Note() and Note():IsShown()), "seen 6.0.0, newest 5.1.0: no note at all")
+eq(TestAddonDB.guide.newsSeen, "5.1.0", "newsSeen moves to the newest, so it isn't asked again")
+TestAddonDB.guide.newsSeen = "3.1.5"
+ns.Guide.News(false)
+local t = Texts()
+ok(Note() and Note():IsShown(), "seen 3.1.5 (not in the list): a note")
+ok(t:find("Line of 5.1.0.", 1, true) and t:find("Line of 3.2.0.", 1, true), "the versions newer than it")
+ok(not t:find("Line of 3.1.0.", 1, true) and not t:find("Line of 2.5.0.", 1, true), "nothing older than it")
+Click(Note().other)
+ns.Guide.News(true)
+t = Texts()
+ok(t:find("Line of 3.2.0.", 1, true) and not t:find("Line of 3.1.0.", 1, true), "What's New on the Help card: the newest 3 only")
+""")
+    return s
+
+
+@case
 def Guide_news_tour_only_with_steps():
     # Okay and Retake Tour as before when no listed version has a tour (or none of its steps can run).
     s = news_state()
