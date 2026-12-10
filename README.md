@@ -8,10 +8,10 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 | Module | MINOR | What it is | Shared global |
 |---|---|---|---|
 | `ErrorTag.lua` | 1 | Tags a plugin's BugGrabber errors with its name and version | `_G.GloweyErrorTag` |
-| `Host.lua` | 17 | Daylight UI's stand-in (settings window, fitted to the screen; looks, widgets); `ns.Host` | `_G.GloweyHost` |
+| `Host.lua` | 18 | Daylight UI's stand-in (settings window, fitted to the screen; looks, widgets); `ns.Host` (`PadPopup`: a frame in a Daylight UI window takes the D-pad with keys of its own, Daylight UI 2.8.1+) | `_G.GloweyHost` |
 | `Hub.lua` | 4 | Folds the plugins into one "Glowey's" entry in Daylight UI's options | `_G.GloweyHub` |
 | `Update.lua` | 3 | "A newer version is out" over addon messages, one line for all the plugins' news (a wait of 8 s, its words in the module); `ns.UpdateGroup()` | `_G.GloweyUpdate` |
-| `Guide.lua` | 5 | Welcome, What's New (with a What's New tour: `spec.news[i].tour`, header of Guide.lua), tours (a step's `key` point: a band in the warning color under its text; `when`, `target`/`open`/`close`), `ns.Guide` and `ns.Pad` (per plugin) | `_G.GloweyGuide` |
+| `Guide.lua` | 6 | Welcome, What's New (with a What's New tour: `spec.news[i].tour`, header of Guide.lua), tours (a step's `key` point: a band in the warning color under its text; `when`, `target`/`open`/`close`), `Guide.Note` (`main.reload`: a Reload button the mouse and a controller's A both reach), `ns.Guide` and `ns.Pad` (per plugin) | `_G.GloweyGuide` |
 | `TipFallback.lua` | 1 | Item tooltip lines when Daylight UI's tooltips are off; `ns.TipFallback(fn)` | `_G.GloweyTipFallback` |
 | `Locale.lua` | 1 | The text loader: `ns.Locale.New(ADDON, ns, GAME, opts)` makes `ns.L`, `ns.LOCALE`, `ns.Plural`, `ns.GameText`, `ns.GameTagged` | `_G.GloweyLocale` |
 | `Text.lua` | 1 | Letters (CharCount, CutBytes, Fold, UpperFirst), Width, Money, and who: Guid, CharKey; `ns.Text` | `_G.GloweyText` |
@@ -21,7 +21,7 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 | `Handover.lua` | 2 | Taking another addon's (or Daylight UI's, or a CVar's) setting and giving it back exactly; the ask-once question; a button that reloads (secure /reload key); `ns.Handover` | `_G.GloweyHandover` |
 | `Notices.lua` | 1 | One notice for the whole suite at login: with Mastercraft loaded, that it was deemed predatory and is no longer supported (popup and chat line, once) | `_G.GloweyNotices` |
 | `Clash.lua` | 4 | Other addons that do our jobs, claim our commands or keys, or move our frames: found at login, one "Overlaps With Other Addons" window with a choice each, a login note when something is new; `ns.Clash`, `ns.ClashGroup()` | `_G.GloweyClash` |
-| `Dock.lua` | 2 | What docks around a host window (the Auction House): panes flush on a side sharing its border, tabs at the nearest corner, extras, and a neighbor window beside the group that goes home; obstacles; `ns.Dock` | `_G.GloweyDock` |
+| `Dock.lua` | 3 | What docks around a host window (the Auction House): panes flush on a side sharing its border, tabs at the nearest corner, extras, and a neighbor window beside the group that goes home (its `want()` and `live()`, `Dock.NeighborSnapped`); obstacles; `ns.Dock` | `_G.GloweyDock` |
 
 ## How a plugin embeds it
 
