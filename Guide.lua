@@ -50,6 +50,10 @@
 -- MINOR 3: the options card's and the welcome's words cut to the facts (the 2026-12-02 concise
 -- rule); a reworded line shows the old key's line while a language file has only that (W).
 -- MINOR 4: the What's New tour, a step's when(), and steps whose target can't be shown left out.
+-- MINOR 6: the tour's full-screen layer takes no click between steps (from Next/Back or the start
+-- until the next card is drawn: up to 0.3 s plus four looks 0.2 s apart) nor once hidden, the mouse
+-- set last as a card is drawn, and a look that errors ends the tour (no dim or busy flag left up);
+-- Guide.Note's main = { label, fn, reload = true, typed = fn }: the main button reloads (see Note).
 --
 -- What's New tour (MINOR 4). A news entry may carry a tour of what it adds:
 --   spec.news = { { version = "1.5.0", lines = { ... },
@@ -83,7 +87,7 @@
 -- luacheck: read globals CreateFrame UIParent C_Timer InCombatLockdown GetScreenWidth GetScreenHeight
 -- luacheck: read globals geterrorhandler
 
-local MINOR = 5
+local MINOR = 6
 
 local lib = _G.GloweyGuide
 if type(lib) ~= "table" then
@@ -640,7 +644,9 @@ lib.impl = (function()
 			bar:SetFrameStrata("FULLSCREEN_DIALOG")
 			bar:SetFrameLevel(card:GetFrameLevel() + 5)
 		end
-		layer:HookScript("OnHide", function()
+		layer:HookScript("OnHide", function(self)
+			-- (MINOR 6: a hidden layer keeps no click-block for the next time it shows.)
+			if not self:IsShown() then self:EnableMouse(false) end
 			local P = Kit()
 			local bar = P and P.hints
 			if type(bar) == "table" and bar.SetFrameStrata then pcall(bar.SetFrameStrata, bar, "DIALOG") end
@@ -861,7 +867,6 @@ lib.impl = (function()
 			local ok, yes = pcall(through)
 			through = ok and yes
 		end
-		layer:EnableMouse(not through)
 		S.box = false
 		S.shown = S.i
 		Guide.Paint()
@@ -873,6 +878,8 @@ lib.impl = (function()
 			local keep = type(at) == "table" and at.IsVisible and at:IsVisible() and at.GetParent and at:GetParent() == card
 			Pad.Settle(not keep and card.next or nil)
 		end
+		-- (MINOR 6: last, once the card is drawn: a step that fails before here never blocks.)
+		layer:EnableMouse(not through)
 	end
 
 	local Finish
@@ -900,11 +907,22 @@ lib.impl = (function()
 	-- The step's card after delay s: four one-shot looks, 0.2 s apart (what open() opened may take a
 	-- moment); the first that finds its target shows it, the last leaves the step out.
 	local LOOKS = 4
+	-- (MINOR 6: a look that errors ends the tour, so the dim and the busy flag never stay behind.)
+	local function ArriveSafe(step, dir, last, token)
+		local ok, err = pcall(Arrive, step, dir, last, token)
+		if not ok then
+			pcall(Finish, nil)
+			if geterrorhandler then geterrorhandler()(err) end
+		end
+	end
+	-- (MINOR 6: no click-block while no card is drawn: the last step's through=false stays off until
+	-- the next card sets its own.)
 	local function Await(step, dir, delay)
 		local token = {}
 		S.arrival = token
+		layer:EnableMouse(false)
 		for k = 1, LOOKS do
-			C_Timer.After(delay + 0.2 * (k - 1), function() Arrive(step, dir, k == LOOKS, token) end)
+			C_Timer.After(delay + 0.2 * (k - 1), function() ArriveSafe(step, dir, k == LOOKS, token) end)
 		end
 	end
 
@@ -1102,6 +1120,14 @@ lib.impl = (function()
 	-- Russian), up to NOTE_MAX; past that the second button goes above the main one.
 	local NOTE_W, NOTE_MAX, NOTE_EDGE = 460, 620, 18
 
+	-- GloweyLib's Handover (its shared api, as Host.lua reads it: in Addon Skins ns.Handover is the
+	-- packs' own table), or nil.
+	local function Handover()
+		local hl = rawget(_G, "GloweyHandover")
+		local api = type(hl) == "table" and hl.api or nil
+		return type(api) == "table" and api or nil
+	end
+
 	local function BuildNote()
 		if note then return end
 		note = CreateFrame("Frame", nil, UIParent)
@@ -1137,6 +1163,19 @@ lib.impl = (function()
 		-- A controller: the cursor starts on the main button; B is the X, and so is Escape. With
 		-- Host.Window it also fades in with the window sounds, as Daylight UI's own boxes do (Host.lua).
 		note.padFirst = function() return note.main end
+		-- (MINOR 6) A on a reloading main button: Daylight UI's secure key clicks Handover's "/reload"
+		-- key (entry.secure { type = "click", clickbutton }, DaylightUI/Pad.lua:55-61), as its own Ask
+		-- box does (Options/Widgets.lua:5845-5858). Hidden (plain Select) on any other note, in a fight
+		-- (ReloadPad answers nil) and without Handover.
+		note.padKeys = {
+			{ key = "A", label = function() return note.main.text:GetText() end,
+				when = function(at) return at == note.main and note.reloadMain == true end,
+				secure = function(at)
+					local Hv = Handover()
+					if at ~= note.main or not note.reloadMain or not (Hv and type(Hv.ReloadPad) == "function") then return nil end
+					return Hv.ReloadPad(note.main)
+				end },
+		}
 		local function X()
 			note:Hide()
 			if note.onClose then note.onClose() end
@@ -1153,7 +1192,21 @@ lib.impl = (function()
 		note.onClose = onClose
 		note.main.text:SetText(main[1])
 		Fit(note.main, 110)
-		note.main:SetScript("OnClick", function() note:Hide() main[2]() end)
+		-- main.reload (MINOR 6): the main button reloads. Addon code can't reload on this client
+		-- (Handover.lua, "Reload from a click"), so the mouse's click lands on Handover's secure
+		-- "/reload" key laid over the button, main's fn running first in that click (false: no
+		-- reload); a controller's A clicks the same key (note.padKeys). The button's own click (the
+		-- key not there: a keyboard, a fight) runs main's fn, then main.typed() (the plugin's own
+		-- "type /reload" line) unless fn said false.
+		local Hv = Handover()
+		local reload = main.reload == true and Hv ~= nil and type(Hv.Reload) == "function"
+		note.reloadMain = reload
+		if Hv and type(Hv.Reload) == "function" then pcall(Hv.Reload, note.main, reload and main[2] or nil) end
+		note.main:SetScript("OnClick", function()
+			note:Hide()
+			local done = main[2]()
+			if main.reload == true and done ~= false and type(main.typed) == "function" then pcall(main.typed) end
+		end)
 		note.other:SetShown(other ~= nil)
 		local w, stacked = math.max(NOTE_W, note.main:GetWidth() + NOTE_EDGE * 2), false
 		note.other:ClearAllPoints()
@@ -1207,6 +1260,8 @@ lib.impl = (function()
 	-- body, main = { label, fn }, other = { label, fn } or nil, onClose (its X). False, showing
 	-- nothing, while the card or a tour is up already (the welcome, What's New), or Daylight UI's
 	-- setup guide or tour, or another plugin's guide: ask again later.
+	-- MINOR 6: main.reload = true makes the main button reload the interface (Handover's secure key;
+	-- a controller's A too), main.typed() runs when its own click ran instead (say "type /reload").
 	function Guide.Note(title, body, main, other, onClose)
 		if S or (note and note:IsShown()) or DaylightBusy() then return false end
 		return ShowNote(title, body, main, other, onClose)

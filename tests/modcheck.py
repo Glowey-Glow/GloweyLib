@@ -2168,6 +2168,200 @@ ns.Guide.Close()
     return s
 
 
+# The fake game's frames keep no mouse state (any Enable* is a no-op): kept here, as the client does.
+MOUSE = r"""
+do
+	local mt = getmetatable(UIParent)
+	local old = mt.__index
+	mt.__index = function(self, k)
+		if k == "EnableMouse" then return function(s, on) rawset(s, "__mouse", on and true or false) end end
+		if k == "IsMouseEnabled" then return function(s) return rawget(s, "__mouse") == true end end
+		return old(self, k)
+	end
+end
+"""
+
+TOUR_SETUP = MOUSE + r"""
+local ns = NS_TestAddon
+TestAddonDB = {}
+LOADED_ADDONS = { TestAddon = true }
+Fire("ADDON_LOADED", "TestAddon")
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(1)
+ns.Guide.Setup({ name = "Test", db = function() return TestAddonDB end })
+function Layer()
+	local function find(f, seen)
+		if type(f) ~= "table" or seen[f] then return nil end
+		seen[f] = true
+		if rawget(f, "dim") and rawget(f, "edges") then return f end
+		for _, k in ipairs(f.__kids or {}) do local c = find(k, seen) if c then return c end end
+		return nil
+	end
+	return find(UIParent, {})
+end
+"""
+
+
+@case
+def Guide_tour_mouse_gap():
+    # W8: between two steps (Next pressed, the next card not drawn yet: up to 0.3 s + 4 looks 0.2 s
+    # apart) the full-screen layer takes no click; the next card's own through= sets it again; a
+    # hidden layer keeps none.
+    s = State()
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(TOUR_SETUP + r"""
+local ns = NS_TestAddon
+ns.Guide.AddTour("t", { steps = {
+	{ title = "One", text = "Blocks behind the card." },
+	{ title = "Two", text = "Opens something.", enter = function() end },
+	{ title = "Three", text = "Lets clicks through.", through = true },
+} })
+ok(ns.Guide.Run("t"), "the tour runs")
+local layer = Layer()
+ok(layer ~= nil, "the layer")
+if not layer then return end
+eq(layer:IsMouseEnabled(), false, "the start, no card yet: no click-block")
+RunTimers(1)
+eq(layer:IsMouseEnabled(), true, "step 1's card: blocks behind it")
+ns.Guide.Next()
+eq(layer:IsMouseEnabled(), false, "Next pressed, step 2 not drawn yet: no click-block")
+RunTimers(0.2)
+eq(layer:IsMouseEnabled(), false, "still waiting on what step 2 opened: no click-block")
+RunTimers(1)
+eq(layer:IsMouseEnabled(), true, "step 2's card: blocks")
+ns.Guide.Back()
+eq(layer:IsMouseEnabled(), false, "Back: no click-block until step 1's card")
+RunTimers(1)
+ns.Guide.Next()
+RunTimers(1)
+ns.Guide.Next()
+RunTimers(1)
+eq(layer:IsMouseEnabled(), false, "step 3 lets clicks through")
+ns.Guide.Back()
+RunTimers(1)
+eq(layer:IsMouseEnabled(), true, "step 2 again: blocks")
+ns.Guide.Skip()
+eq(layer:IsShown(), false, "skipped: the layer hidden")
+eq(layer:IsMouseEnabled(), false, "and keeps no click-block")
+""")
+    return s
+
+
+@case
+def Guide_tour_look_error_ends():
+    # W8: a look at a step's target that errors ends the tour: the layer (full screen, dimmed) and
+    # the busy flag never stay up.
+    s = State()
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(TOUR_SETUP + r"""
+local ns = NS_TestAddon
+local bad = setmetatable({}, { __index = function(_, k) if k == "IsVisible" then return function() error("broken frame") end end end })
+ns.Guide.AddTour("t", { steps = {
+	{ title = "One", text = "Fine." },
+	{ title = "Two", text = "Its target breaks.", target = function() return { bad } end },
+} })
+ok(ns.Guide.Run("t"), "the tour runs")
+RunTimers(1)
+local layer = Layer()
+ns.Guide.Next()
+RunTimers(2)
+eq(ns.Guide.Running(), false, "the tour ended")
+eq(layer and layer:IsShown(), false, "the layer hidden")
+eq(layer and layer:IsMouseEnabled(), false, "no click-block left")
+local busy = 0 for _, v in pairs(DaylightGuides or {}) do if v then busy = busy + 1 end end
+eq(busy, 0, "the busy flag cleared")
+local hit = 0 for i = 1, #ERRORS do if tostring(ERRORS[i]):find("broken frame", 1, true) then hit = hit + 1 end end
+ok(hit >= 1, "the error reported")
+ERRORS = {}
+""")
+    return s
+
+
+@case
+def Guide_note_reload():
+    # O3: Guide.Note's main.reload: the mouse's click and a controller's A both reach Handover's
+    # secure "/reload" key (the game refuses addon code's ReloadUI: BLOCKED); the button's own
+    # click runs main's fn and main.typed(); a note without it is as before.
+    s = State()
+    s.load("Handover.lua")
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(TOUR_SETUP + r"""
+local ns = NS_TestAddon
+local fight = false
+InCombatLockdown = function() return fight end
+function Note()
+	local function find(f, seen)
+		if type(f) ~= "table" or seen[f] then return nil end
+		seen[f] = true
+		if rawget(f, "main") and rawget(f, "other") and rawget(f, "body") then return f end
+		for _, k in ipairs(f.__kids or {}) do local c = find(k, seen) if c then return c end end
+		return nil
+	end
+	return find(UIParent, {})
+end
+local function entryA(note)
+	for _, e in ipairs(note.padKeys or {}) do if e.key == "A" then return e end end
+	return nil
+end
+local ran, typed, other = 0, 0, 0
+local up = ns.Guide.Note("Reload Interface", "Some changes finish after a reload.",
+	{ "Reload", function() ran = ran + 1 end, reload = true, typed = function() typed = typed + 1 end },
+	{ "Not Now", function() other = other + 1 end })
+eq(up, true, "the note shows")
+local note = Note()
+ok(note ~= nil and note:IsShown(), "the note on screen")
+if not note then return end
+eq(note.main.text:GetText(), "Reload", "its main button")
+-- A controller: A on the main button clicks the secure key.
+local a = entryA(note)
+ok(a ~= nil, "an A entry")
+eq(a and a.when(note.main), true, "A acts on the main button")
+eq(a and a.when(note.other), false, "not on Not Now")
+local attrs = a and a.secure(note.main)
+ok(type(attrs) == "table" and attrs.type == "click" and attrs.clickbutton == GloweyReloadKey, "A: a click on the reload key")
+if type(attrs) == "table" then
+	local twin = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
+	for k, v in pairs(attrs) do twin:SetAttribute(k, v) end
+	twin:Click("LeftButton")
+end
+eq(RELOADS, 1, "the controller's A reloads")
+eq(ran, 1, "main's fn ran first, in that click")
+eq(#BLOCKED, 0, "never the blocked-action error")
+-- The mouse: the key lies over the button.
+rawset(note.main, "IsMouseOver", function() return true end)
+local enter = note.main:GetScript("OnEnter")
+if enter then enter(note.main) end
+eq(NS_TestAddon.Handover.ReloadOver(note.main), true, "the mouse on Reload: the key over it")
+-- The button's own click (a keyboard; the key not there): fn, then typed.
+note.main:GetScript("OnClick")(note.main)
+eq(ran, 2, "own click: main's fn")
+eq(typed, 1, "own click: the plugin's own /reload line")
+eq(note:IsShown(), false, "the note closed")
+-- In a fight: A is plain Select.
+ns.Guide.Note("Reload Interface", "Body.", { "Reload", function() end, reload = true }, { "Not Now", function() end })
+fight = true
+eq(a.secure(note.main), nil, "a fight: no secure key")
+fight = false
+note:Hide()
+-- A note without reload: as before.
+local plain = 0
+ns.Guide.Note("Question", "Body.", { "Okay", function() plain = plain + 1 end }, nil)
+eq(note.reloadMain, false, "no reload")
+eq(a.when(note.main), false, "A is plain Select")
+if enter then enter(note.main) end
+eq(NS_TestAddon.Handover.ReloadOver(note.main), false, "no key over it")
+note.main:GetScript("OnClick")(note.main)
+eq(plain, 1, "its fn ran")
+eq(RELOADS, 1, "no reload")
+eq(typed, 1, "no /reload line")
+""")
+    return s
+
+
 NEWS_SETUP = r"""
 local ns = NS_TestAddon
 LOG = {}
