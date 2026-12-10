@@ -3708,10 +3708,13 @@ lib.impl = (function()
 	local POPUP_FIELDS = { "padPopup", "SmartNavigationCloseHandler", "FocusGamepad", "UnfocusGamepad" }
 	-- A Pad.Popup that raised after hooking OnShow: the game may list the frame as it shows with no
 	-- hook of Daylight UI's to give it back. Ours does, once listed and hidden (as PopupHidden).
+	-- (pcall'd: if HookScript is what raised in Pad.Popup, ours can too; never stops the report.)
 	function I.PopupStray(frame)
-		if rawget(frame, "__gloweyPopupStray") then return end
+		if rawget(frame, "__gloweyPopupStray") then return true end
+		local ok, err = pcall(frame.HookScript, frame, "OnHide", function(self) lib.impl.PopupStrayHidden(self) end)
+		if not ok then return false, err end
 		frame.__gloweyPopupStray = true
-		frame:HookScript("OnHide", function(self) lib.impl.PopupStrayHidden(self) end)
+		return true
 	end
 	function I.PopupStrayHidden(frame)
 		if I.Fighting() then
@@ -3753,12 +3756,13 @@ lib.impl = (function()
 			if not ok then
 				frame.__gloweyPopup = nil
 				frame.padKeys, frame.padWanted = keys0, wanted0
+				if geterrorhandler then geterrorhandler()(err) end
 				if hooks == 0 then
 					for _, k in ipairs(POPUP_FIELDS) do frame[k] = was[k] end
 				else
-					I.PopupStray(frame)
+					local okS, errS = I.PopupStray(frame)
+					if not okS and geterrorhandler then geterrorhandler()(errS) end
 				end
-				if geterrorhandler then geterrorhandler()(err) end
 				if late and failed then
 					local okF, errF = pcall(failed, frame)
 					if not okF and geterrorhandler then geterrorhandler()(errF) end

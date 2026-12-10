@@ -1311,6 +1311,54 @@ eq(#PAD_HIDDEN, 3, "given back once, by Daylight UI's hook")
 
 
 @case
+def Host_pad_popup_raise_in_hookscript_still_reports():
+    # FC3-1: Pad.Popup raised because HookScript itself broke (its first hook got in, its second
+    # raised). Our stray OnHide hook raises the same way: PadPopup still answers false, the
+    # original error is reported first, and on the late path opts.failed(frame) still runs.
+    s = State()
+    s.run(FIGHT_SETUP + POPUP_DUI + GAMEPAD_SETUP + POPUP_FULL)
+    s.load("Host.lua")
+    s.run(r"""
+local H = NS_TestAddon.Host
+local seen = {}
+geterrorhandler = function() return function(e) seen[#seen + 1] = tostring(e) end end
+local function Breaking(f)
+	local n, base = 0, f.HookScript
+	rawset(f, "HookScript", function(self, ...)
+		n = n + 1
+		if n >= 2 then error("hookscript broke") end
+		return base(self, ...)
+	end)
+end
+local pane = CreateFrame("Frame", nil, UIParent)
+pane:Hide()
+Breaking(pane)
+local okC, res = pcall(H.PadPopup, pane, nil, { keys = { { key = "A" } } })
+eq(okC, true, "PadPopup did not raise")
+eq(res, false, "answered false")
+eq(#seen, 2, "both errors reported")
+ok(seen[1]:find("hookscript broke", 1, true) ~= nil, "the original error reported first")
+eq(rawget(pane, "__gloweyPopupStray"), nil, "no stray mark without its hook")
+eq(rawget(pane, "__gloweyPopup"), nil, "not ours")
+-- Late path: wired after a fight, the same break: failed(frame) still runs.
+local prot = CreateFrame("Frame", nil, UIParent)
+prot:Hide()
+rawset(prot, "IsProtected", function() return true, false end)
+Breaking(prot)
+local told = {}
+FIGHT = true
+eq(H.PadPopup(prot, nil, { keys = { { key = "A" } }, failed = function(f) told[#told + 1] = f end }), true, "in a fight: will be wired")
+FIGHT = false
+local okF = pcall(Fire, "PLAYER_REGEN_ENABLED")
+eq(okF, true, "the after-fight wiring did not raise")
+eq(#told, 1, "failed() told the caller")
+eq(told[1], prot, "with the frame")
+eq(#seen, 4, "both errors of the late raise reported")
+""")
+    return s
+
+
+@case
 def Host_popup_then_window_one_or_other():
     # ADV-1: a frame PadPopup wired, then passed to Host.Window or Guide's Pad.Follow, is not also
     # followed as a window (Daylight UI's Pad.Follow / Motion.Window): one or the other.
