@@ -75,7 +75,7 @@ class State:
 
     def fails(self):
         F = self.g.FAILS
-        out = [F[i] for i in range(1, len(F) + 1)]
+        out = [F[i] for i in range(1, len(F) + 1)] + list(getattr(self, "fails_extra", []))
         E = self.g.ERRORS
         out += ["Lua error: " + E[i][:300] for i in range(1, len(E) + 1)]
         return out
@@ -782,6 +782,88 @@ eq(Count("Leaving") + Count("Returning"), 0, "leaving and returning not replayed
 Fire("PLAYER_REGEN_ENABLED")
 eq(Count("Settle"), 2, "nothing twice")
 """
+
+
+POPUP_DUI = r"""
+POPUPS = {}
+DUI_VERSION = "2.8.1"
+C_AddOns.GetAddOnMetadata = function(name, field) if name == "DaylightUI" and field == "Version" then return DUI_VERSION end end
+DaylightUI = { API = { major = 1, minor = 27, On = function() end },
+	-- (Daylight UI 2.8.1's Pad.Popup in short: it marks the frame and hooks its show and hide.)
+	Pad = { Popup = function(frame, close) POPUPS[#POPUPS + 1] = { frame, close } frame.padPopup = true end } }
+"""
+
+
+@case
+def Host_pad_popup():
+    # D8 route 1 (W4): our frame inside a Daylight UI window takes the D-pad through Daylight UI's
+    # Pad.Popup with keys of its own, only from the version that call was read in, once per frame,
+    # after a fight for a protected frame; false (the caller's fallback) otherwise.
+    s = State()
+    s.run(FIGHT_SETUP + POPUP_DUI)
+    s.load("Host.lua")
+    s.run(r"""
+local H = NS_TestAddon.Host
+eq(NS_TestAddon.standalone, false, "on Daylight UI")
+ok(type(H.PadPopup) == "function", "Host.PadPopup")
+if type(H.PadPopup) ~= "function" then return end
+local pane = CreateFrame("Frame", nil, UIParent)
+local keys = { { key = "A", secure = function() return { type = "item", item = "item:2555" } end } }
+local wanted = function() return true end
+local closed = 0
+eq(H.PadPopup(pane, function() closed = closed + 1 end, { keys = keys, wanted = wanted }), true, "wired")
+eq(#POPUPS, 1, "through Daylight UI's Pad.Popup")
+eq(POPUPS[1] and POPUPS[1][1], pane, "on the pane")
+eq(pane.padKeys, keys, "its keys on the frame before the call")
+eq(pane.padWanted, wanted, "its padWanted")
+if POPUPS[1] and POPUPS[1][2] then POPUPS[1][2]() end
+eq(closed, 1, "B runs close()")
+eq(H.PadPopup(pane, nil, { keys = keys }), true, "a second call: already wired")
+eq(#POPUPS, 1, "once per frame")
+-- No keys: nothing to bind, the caller's fallback.
+eq(H.PadPopup(CreateFrame("Frame", nil, UIParent)), false, "no padKeys: false")
+-- A frame followed as a window can't be a popup too.
+local win = CreateFrame("Frame", nil, UIParent)
+win.__gloweyFollowed = true
+eq(H.PadPopup(win, nil, { keys = keys }), false, "a followed window: false")
+eq(#POPUPS, 1, "and no popup")
+-- A protected frame in a fight: after it.
+local prot = CreateFrame("Frame", nil, UIParent)
+rawset(prot, "IsProtected", function() return true, false end)
+FIGHT = true
+eq(H.PadPopup(prot, nil, { keys = keys }), true, "in a fight: will be wired")
+eq(#POPUPS, 1, "not in the fight")
+FIGHT = false
+Fire("PLAYER_REGEN_ENABLED")
+eq(#POPUPS, 2, "after the fight")
+eq(POPUPS[2] and POPUPS[2][1], prot, "the protected frame")
+""")
+    return s
+
+
+@case
+def Host_pad_popup_version_gate():
+    # An older Daylight UI (before 2.8.1, where Pad.Popup's keys were read) or none: false.
+    s = State()
+    s.run(FIGHT_SETUP + POPUP_DUI + 'DUI_VERSION = "2.8.0"\n')
+    s.load("Host.lua")
+    s.run(r"""
+local H = NS_TestAddon.Host
+local pane = CreateFrame("Frame", nil, UIParent)
+eq(H.PadPopup and H.PadPopup(pane, nil, { keys = { { key = "A" } } }), false, "Daylight UI 2.8.0: false")
+eq(#POPUPS, 0, "no popup")
+""")
+    s2 = State()
+    s2.load("Host.lua")
+    s2.run(r"""
+local H = NS_TestAddon.Host
+eq(NS_TestAddon.standalone, true, "standalone")
+local pane = CreateFrame("Frame", nil, UIParent)
+eq(H.PadPopup and H.PadPopup(pane, nil, { keys = { { key = "A" } } }), false, "standalone: false")
+""")
+    f2 = s2.fails()
+    s.fails_extra = f2
+    return s
 
 
 @case

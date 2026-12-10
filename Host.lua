@@ -44,7 +44,10 @@
 -- where even its least height does not fit, never below the smallest text size: I.Fit, on
 -- UI_SCALE_CHANGED and DISPLAY_SIZE_CHANGED), its list of pages scrolls inside it (w.railScroll,
 -- clipped, with its own thumb: Grip), a row's description under a choice box or button runs the
--- row's whole width; and GloweyLib's Dock.lua (MINOR 1) is new beside it.
+-- row's whole width; and GloweyLib's Dock.lua (MINOR 1) is new beside it;
+-- MINOR 18, PadPopup: one of our frames inside a Daylight UI window (Glowey's Recipes' Docked Pane)
+-- takes the controller as Daylight UI's Pad.Popup does, with keys of its own (a secure A on a row
+-- that casts or uses an item), from the Daylight UI version that call was read in (2.8.1) only.
 -- With Daylight UI they use its public API first,
 -- and a few of its inside parts (Motion, Sound, Pad, Win.Feel / Win.Room) only after a type check,
 -- a version check (I.DuiAtLeast) and a pcall, with a fallback of the game's own.
@@ -65,7 +68,7 @@
 -- luacheck: read globals IsMouseButtonDown
 
 local ADDON, ns = ...
-local MINOR = 17
+local MINOR = 18
 
 local lib = _G.GloweyHost
 if type(lib) ~= "table" then
@@ -2766,7 +2769,10 @@ lib.impl = (function()
 		w.reload:SetPoint("BOTTOMRIGHT", -PAD, PAD)
 		-- (Addon code can't reload on this client: Handover.lua's "Reload from a click". The mouse's
 		-- click lands on its secure "/reload" key when a plugin with Handover.lua runs; the button's
-		-- own click only says how.)
+		-- own click only says how. This window is standalone only (no Daylight UI), so no Daylight UI
+		-- Pad reads padKeys here: a controller drives the game's own gamepad cursor
+		-- (SetGamePadCursorControl, Blizzard_Game/Shared/Game.lua:16-21, forever), which moves and
+		-- clicks like the mouse, so the key's OnEnter placing applies. Untested in game.)
 		w.reload:SetScript("OnClick", function()
 			w.note:SetText(T("Some changes take a reload.") .. " /reload")
 		end)
@@ -3516,6 +3522,53 @@ lib.impl = (function()
 		if type(fn) ~= "function" then return false end
 		local n, args = select("#", ...), { ... }
 		return H.AfterFight(host, function() return fn(unpack(args, 1, n)) end, key == nil and fn or key)
+	end
+	-- PadPopup (MINOR 18): frame takes the controller's D-pad the way Daylight UI's own popups do
+	-- (its Pad.Popup, DaylightUI/Pad.lua:1446-1472 in 2.8.1, not part of its API.md): while frame is
+	-- shown the game hands it the D-pad (HandlePopupShown), and gives it back to the window it came
+	-- from as it hides. frame.padKeys (DaylightUI/Pad.lua:48-67: { key, label, when(stop),
+	-- secure(stop) -> attributes, run(stop) }) are bound while it has the D-pad, but only while
+	-- frame.padWanted() says so (nil: always). For what addon code can't do itself from a
+	-- controller: a secure A that uses an item or casts a spell.
+	--   opts (optional): keys = the padKeys list, wanted = padWanted, close = what B does.
+	-- Returns true once frame is wired (or will be, after a fight for a protected frame), false
+	-- standalone, without Daylight UI 2.8.1 or its Pad.Popup, for a frame already followed as a
+	-- window (Host.Window / Guide's Pad.Follow: one frame is one or the other), or with no padKeys:
+	-- the caller's fallback (the mouse, its own row clicks) applies. Wired once per frame.
+	local POPUP_READ = { 2, 8, 1 }
+	function H.PadPopup(host, frame, close, opts)
+		if host.standalone or type(frame) ~= "table" or type(frame.HookScript) ~= "function" then return false end
+		if rawget(frame, "__gloweyPopup") then return true end
+		if rawget(frame, "__gloweyFollowed") or rawget(frame, "padPopup") then return false end
+		if not I.DuiAtLeast(POPUP_READ) then return false end
+		local popup = I.KitFn(I.Kit("Pad"), "Popup")
+		if not popup then return false end
+		opts = type(opts) == "table" and opts or {}
+		if type(opts.keys) == "table" then frame.padKeys = opts.keys end
+		if type(opts.wanted) == "function" then frame.padWanted = opts.wanted end
+		if type(close) ~= "function" then close = opts.close end
+		if type(frame.padKeys) ~= "table" then return false end
+		frame.__gloweyPopup = true
+		local function wire()
+			local ok, err = pcall(popup, frame, type(close) == "function" and close or nil)
+			if not ok then
+				frame.__gloweyPopup = nil
+				if geterrorhandler then geterrorhandler()(err) end
+			end
+		end
+		-- (HookScript on a protected frame in a fight is refused: after it, as Dock does.)
+		local prot = false
+		if type(frame.IsProtected) == "function" then
+			local okP, p, explicit = pcall(frame.IsProtected, frame)
+			local secret = rawget(_G, "issecretvalue")
+			prot = not okP or (secret and (secret(p) or secret(explicit))) or p == true or explicit == true
+		end
+		if prot and I.Fighting() then
+			I.AfterFight(wire, frame, "popup")
+		else
+			wire()
+		end
+		return true
 	end
 	-- Daylight UI's options window is open (one fading out counts as closed).
 	function H.OptionsShown(host)
