@@ -45,7 +45,7 @@
 --        and DaylightUI:Set, which says false while that module is off); ready while the real
 --        Daylight UI runs with that module on (never Host.lua's stand-in)
 --
---   ns.Handover.AskOnce{ owner, id, title, body, main = { label, fn }, other = { label, fn },
+--   ns.Handover.AskOnce{ owner, id, title, body, main = { label, fn[, reload, typed] }, other = { label, fn },
 --        onClose, when, guide, asked, setAsked, tries, gap }
 --        The question on the plugin's guide note (ns.Guide.Note: its look, the controller, never over
 --        a welcome or tour, Daylight UI's guide or another plugin's), once: asked once the player
@@ -55,7 +55,9 @@
 --        later (default 20), `tries` times (default 6) this session: a bounded wait, never a poll.
 --        -> true when shown now; false and why ("asked", "not now", "no guide", "waiting", "later",
 --        "gave up") otherwise. main.reload = true: the main button reloads the interface (the
---        guide lays the secure key below over it, main's fn running first, in the click).
+--        guide lays the secure key below over it, main's fn running first, in the click); with it,
+--        main.typed() (MINOR 3) runs when the button's own click ran instead (a keyboard, the key not
+--        placed): the plugin's own "type /reload" line, as Guide.Note's main.typed.
 --
 --   ns.Handover.Reload(b, before)  (MINOR 2) a plain button that reloads the interface: while the
 --        mouse is on `b`, one shared secure key (SecureActionButtonTemplate, "/reload" macro) lies
@@ -86,13 +88,13 @@
 -- Core.lua:2658-2790 (ns.Handover: an `off` other than false, `ready`, nothing switched before the
 -- player answered).
 --
--- Shared (MINOR 2: Reload, ReloadPad, ReloadOver, main.reload): one global, _G.GloweyHandover; the copy with the highest MINOR provides the code
+-- Shared (MINOR 3: main.typed handed to the guide; MINOR 2: Reload, ReloadPad, ReloadOver, main.reload): one global, _G.GloweyHandover; the copy with the highest MINOR provides the code
 -- (lib.impl), called at the time of each call. The get/set functions live for the session in
 -- lib.state.defs; the records in each owner's saved variables.
 -- luacheck: read globals C_AddOns C_CVar GetCVar SetCVar InCombatLockdown C_Timer time geterrorhandler CreateFrame UIParent
 
 local ADDON, ns = ...
-local MINOR = 2
+local MINOR = 3
 
 local lib = _G.GloweyHandover
 if type(lib) ~= "table" then
@@ -450,7 +452,8 @@ lib.impl = (function()
 		if not InCombatLockdown() then
 			local other = spec.other
 			local ok, up = pcall(guide.Note, Text(spec.title), Text(spec.body),
-				{ spec.main[1], Answer(spec, spec.main[2]), reload = spec.main.reload == true or nil },
+				{ spec.main[1], Answer(spec, spec.main[2]), reload = spec.main.reload == true or nil,
+					typed = spec.main.reload == true and type(spec.main.typed) == "function" and spec.main.typed or nil },
 				type(other) == "table" and { other[1], Answer(spec, other[2]) } or nil,
 				Answer(spec, spec.onClose))
 			if not ok then Report(up) end

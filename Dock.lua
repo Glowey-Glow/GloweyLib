@@ -837,7 +837,7 @@ lib.impl = (function()
 			spec.snapped = nil
 		elseif script == "OnSizeChanged" then
 			-- (Resized by hand: one look when the drag ends, the owner's Dock.Look.)
-			if spec.live and Safe(spec.live) then return end
+			if type(spec.live) == "function" and D.NeighborAsk(spec, "live") then return end
 			-- (Not wanted beside the host: its size is nothing to the group.)
 			if not D.NeighborWanted(spec) then return end
 		end
@@ -848,13 +848,28 @@ lib.impl = (function()
 	-- errors counts as wanted (the old behavior).
 	function D.NeighborWanted(n)
 		if type(n) ~= "table" or type(n.want) ~= "function" then return true end
-		local ok, yes = pcall(n.want)
-		if not ok then
+		local yes, failed = D.NeighborAsk(n, "want")
+		if failed then return true end
+		return yes and true or false
+	end
+
+	-- An owner's question to a neighbor (want, live), asked at every look and every size change:
+	-- one that errors is reported once per neighbor and question, not at each look (a drag's
+	-- every pixel). -> its answer, or nil, true when it errored.
+	function D.NeighborAsk(n, field)
+		local ok, yes = pcall(n[field])
+		if ok then return yes end
+		local seen = rawget(n, "askFailed")
+		if type(seen) ~= "table" then
+			seen = {}
+			n.askFailed = seen
+		end
+		if not seen[field] then
+			seen[field] = true
 			local eh = rawget(_G, "geterrorhandler")
 			if eh then eh()(yes) end
-			return true
 		end
-		return yes and true or false
+		return nil, true
 	end
 
 	-- True while that neighbor stands snapped beside the host (placed there by the dock and not

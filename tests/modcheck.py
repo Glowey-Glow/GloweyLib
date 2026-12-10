@@ -866,6 +866,96 @@ eq(H.PadPopup and H.PadPopup(pane, nil, { keys = { { key = "A" } } }), false, "s
     return s
 
 
+GAMEPAD_SETUP = r"""
+PAD_ON = true
+PAD_SHOWN, PAD_HIDDEN = {}, {}
+InputUtil = { IsGamepadUIEnabled = function() return PAD_ON end }
+GamepadMode = { FrameControlsManager = {
+	HandlePopupShown = function(self, f) PAD_SHOWN[#PAD_SHOWN + 1] = f end,
+	HandlePopupHide = function(self, f) PAD_HIDDEN[#PAD_HIDDEN + 1] = f end } }
+"""
+
+
+@case
+def Host_pad_popup_already_shown():
+    # Pad.Popup hands the D-pad over from its OnShow hook only: a frame already up when wired
+    # (opened before the call, or a protected one wired after a fight) gets it at once through the
+    # game's own FrameControlsManager:HandlePopupShown, and gives it back once as it hides.
+    s = State()
+    s.run(FIGHT_SETUP + POPUP_DUI + GAMEPAD_SETUP)
+    s.load("Host.lua")
+    s.run(r"""
+local H = NS_TestAddon.Host
+local keys = { { key = "A" } }
+local pane = CreateFrame("Frame", nil, UIParent)
+eq(pane:IsVisible(), true, "the pane is up before the call")
+eq(H.PadPopup(pane, nil, { keys = keys }), true, "wired")
+eq(#PAD_SHOWN, 1, "already up: the D-pad handed over now")
+eq(PAD_SHOWN[1], pane, "to the pane")
+pane:Hide()
+eq(#PAD_HIDDEN, 1, "hidden: given back")
+pane:Show()
+pane:Hide()
+eq(#PAD_SHOWN, 1, "later openings: Pad.Popup's own, not handed twice")
+eq(#PAD_HIDDEN, 1, "nor given back twice")
+-- A hidden frame: nothing now (its OnShow is Pad.Popup's).
+local shut = CreateFrame("Frame", nil, UIParent)
+shut:Hide()
+eq(H.PadPopup(shut, nil, { keys = keys }), true, "a hidden frame: wired")
+eq(#PAD_SHOWN, 1, "a hidden frame: no hand-over")
+-- Controller mode off: nothing.
+PAD_ON = false
+local off = CreateFrame("Frame", nil, UIParent)
+eq(H.PadPopup(off, nil, { keys = keys }), true, "pad mode off: wired")
+eq(#PAD_SHOWN, 1, "pad mode off: no hand-over")
+PAD_ON = true
+-- A protected frame up through a fight: wired and handed the D-pad after it.
+local prot = CreateFrame("Frame", nil, UIParent)
+rawset(prot, "IsProtected", function() return true, false end)
+FIGHT = true
+eq(H.PadPopup(prot, nil, { keys = keys }), true, "in a fight: will be wired")
+eq(#PAD_SHOWN, 1, "nothing in the fight")
+FIGHT = false
+Fire("PLAYER_REGEN_ENABLED")
+eq(#PAD_SHOWN, 2, "after the fight: the D-pad handed over")
+eq(PAD_SHOWN[2], prot, "to the protected frame")
+-- A plain frame wired in a fight while up: handed over after it.
+local plain = CreateFrame("Frame", nil, UIParent)
+FIGHT = true
+eq(H.PadPopup(plain, nil, { keys = keys }), true, "plain frame in a fight: wired")
+eq(#PAD_SHOWN, 2, "no hand-over in the fight")
+FIGHT = false
+Fire("PLAYER_REGEN_ENABLED")
+eq(#PAD_SHOWN, 3, "after the fight: handed over")
+eq(PAD_SHOWN[3], plain, "to the plain frame")
+""")
+    return s
+
+
+@case
+def Host_pad_popup_raises_returns_false():
+    # A Daylight UI whose Pad.Popup raises (a later shape of that inside call): the error is
+    # reported, the frame is left unwired, and PadPopup says false so the caller's fallback runs.
+    s = State()
+    s.run(FIGHT_SETUP + POPUP_DUI + GAMEPAD_SETUP)
+    s.load("Host.lua")
+    s.run(r"""
+local H = NS_TestAddon.Host
+DaylightUI.Pad.Popup = function() error("popup broke") end
+local errs = 0
+geterrorhandler = function() return function() errs = errs + 1 end end
+local pane = CreateFrame("Frame", nil, UIParent)
+eq(H.PadPopup(pane, nil, { keys = { { key = "A" } } }), false, "Pad.Popup raised: false (fallback)")
+eq(errs, 1, "reported once")
+eq(rawget(pane, "__gloweyPopup"), nil, "left unwired")
+eq(#PAD_SHOWN, 0, "no hand-over")
+-- Fixed later: a call wires it.
+DaylightUI.Pad.Popup = function(frame) frame.padPopup = true end
+eq(H.PadPopup(pane, nil, { keys = { { key = "A" } } }), true, "a working Pad.Popup: wired")
+""")
+    return s
+
+
 @case
 def Guide_pad_waits_out_a_fight():
     s = State()
@@ -1518,6 +1608,14 @@ NS_TestAddon.Guide = { Note = function(title, body, main, other, onClose) LAST =
 H.AskOnce({ owner = "TestAddon", id = "r", title = "t", body = "b", main = { "Go", function(x) if x == 1 then return false end return true end, reload = true } })
 eq(LAST.main.reload, true, "reload handed to the guide")
 eq(LAST.main[2](1), false, "main's answer comes back")
+eq(LAST.main.typed, nil, "no typed unless given")
+local said = 0
+H.AskOnce({ owner = "TestAddon", id = "t", title = "t", body = "b", main = { "Go", function() end, reload = true, typed = function() said = said + 1 end } })
+eq(type(LAST.main.typed), "function", "typed handed to the guide with reload")
+if type(LAST.main.typed) == "function" then LAST.main.typed() end
+eq(said, 1, "the plugin's own line")
+H.AskOnce({ owner = "TestAddon", id = "u", title = "t", body = "b", main = { "Go", function() end, typed = function() end } })
+eq(LAST.main.typed, nil, "typed without reload: not handed")
 H.AskOnce({ owner = "TestAddon", id = "s", title = "t", body = "b", main = { "Go", function() end } })
 eq(LAST.main.reload, nil, "no reload unless asked")
 """)
@@ -3256,6 +3354,38 @@ LIVE = false
 if hook then hook(WIN) end
 RunTimers(1)
 ok(RUNS >= 1, "the size change after the drag: solved")
+""")
+    return s
+
+
+@case
+def Dock_neighbor_ask_error_once():
+    # A want() or live() that errors counts as wanted / not live, and is reported once per
+    # neighbor, not at every look (every Run, every size change of a drag).
+    s = State()
+    s.load("Dock.lua", "PluginA")
+    s.run(DOCK_FRAMES + r"""
+local D = NS_PluginA.Dock
+local errs = {}
+geterrorhandler = function() return function(e) errs[#errs + 1] = tostring(e) end end
+WANT_BROKEN, LIVE_BROKEN = true, true
+local n
+for _, h in pairs(GloweyDock.state.hosts) do for _, x in ipairs(h.neighbors) do n = x end end
+n.want = function() if WANT_BROKEN then error("want broke") end return true end
+n.live = function() if LIVE_BROKEN then error("live broke") end return false end
+for i = 1, 5 do D.Run("ah", true) end
+RunTimers(1)
+local hook = WIN:GetScript("OnSizeChanged")
+for i = 1, 10 do WIN:SetSize(700, 500 + i) if hook then hook(WIN) end end
+RunTimers(1)
+local w, l = 0, 0
+for _, e in ipairs(errs) do
+	if e:find("want broke", 1, true) then w = w + 1 end
+	if e:find("live broke", 1, true) then l = l + 1 end
+end
+eq(w, 1, "a broken want(): reported once")
+eq(l, 1, "a broken live(): reported once")
+eq(D.NeighborSnapped("ah", WIN), true, "a broken want() counts as wanted")
 """)
     return s
 

@@ -18,7 +18,7 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 | `Items.lua` | 1 | Waiting for item data (the event only while anything waits), Name, Info; `ns.Items` | `_G.GloweyItems` |
 | `Settings.lua` | 1 | The cached settings reader: `ns.Settings.New(ADDON, DEFAULTS)` | `_G.GloweySettings` |
 | `AH.lua` | 2 | Who uses the Auction House (`Claim` / `Busy`), Daylight UI's Auction House, the house key; `ns.AH` | `_G.GloweyAH` (claims: `_G.GloweyAHBusy`) |
-| `Handover.lua` | 2 | Taking another addon's (or Daylight UI's, or a CVar's) setting and giving it back exactly; the ask-once question; a button that reloads (secure /reload key); `ns.Handover` | `_G.GloweyHandover` |
+| `Handover.lua` | 3 | Taking another addon's (or Daylight UI's, or a CVar's) setting and giving it back exactly; the ask-once question; a button that reloads (secure /reload key); `ns.Handover` | `_G.GloweyHandover` |
 | `Notices.lua` | 1 | One notice for the whole suite at login: with Mastercraft loaded, that it was deemed predatory and is no longer supported (popup and chat line, once) | `_G.GloweyNotices` |
 | `Clash.lua` | 4 | Other addons that do our jobs, claim our commands or keys, or move our frames: found at login, one "Overlaps With Other Addons" window with a choice each, a login note when something is new; `ns.Clash`, `ns.ClashGroup()` | `_G.GloweyClash` |
 | `Dock.lua` | 3 | What docks around a host window (the Auction House): panes flush on a side sharing its border, tabs at the nearest corner, extras, and a neighbor window beside the group that goes home (its `want()` and `live()`, `Dock.NeighborSnapped`); obstacles; `ns.Dock` | `_G.GloweyDock` |

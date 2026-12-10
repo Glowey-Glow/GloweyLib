@@ -3524,17 +3524,66 @@ lib.impl = (function()
 		return H.AfterFight(host, function() return fn(unpack(args, 1, n)) end, key == nil and fn or key)
 	end
 	-- PadPopup (MINOR 18): frame takes the controller's D-pad the way Daylight UI's own popups do
-	-- (its Pad.Popup, DaylightUI/Pad.lua:1446-1472 in 2.8.1, not part of its API.md): while frame is
-	-- shown the game hands it the D-pad (HandlePopupShown), and gives it back to the window it came
-	-- from as it hides. frame.padKeys (DaylightUI/Pad.lua:48-67: { key, label, when(stop),
+	-- (its Pad.Popup, DaylightUI/Pad.lua:1446-1472 in 2.8.1, not part of its API.md): each time frame
+	-- shows the game hands it the D-pad (HandlePopupShown), and gives it back to the window it came
+	-- from as it hides; a frame already up when wired is handed it at once (PopupUp). frame.padKeys (DaylightUI/Pad.lua:48-67: { key, label, when(stop),
 	-- secure(stop) -> attributes, run(stop) }) are bound while it has the D-pad, but only while
 	-- frame.padWanted() says so (nil: always). For what addon code can't do itself from a
 	-- controller: a secure A that uses an item or casts a spell.
 	--   opts (optional): keys = the padKeys list, wanted = padWanted, close = what B does.
 	-- Returns true once frame is wired (or will be, after a fight for a protected frame), false
 	-- standalone, without Daylight UI 2.8.1 or its Pad.Popup, for a frame already followed as a
-	-- window (Host.Window / Guide's Pad.Follow: one frame is one or the other), or with no padKeys:
-	-- the caller's fallback (the mouse, its own row clicks) applies. Wired once per frame.
+	-- window (Host.Window / Guide's Pad.Follow: one frame is one or the other), with no padKeys, or
+	-- when Pad.Popup raised (reported): the caller's fallback (the mouse, its own row clicks)
+	-- applies. Wired once per frame. (Pad.Popup's later shape is unknown: a newer Daylight UI whose
+	-- call raises lands on that false.)
+	-- Pad.Popup hands the D-pad over from its OnShow hook only, so a frame already up as it is wired
+	-- (the pane open before the call, a protected one wired after a fight) would wait for its next
+	-- opening. PopupUp hands it over now through the game's own call Pad.Popup makes,
+	-- GamepadMode.FrameControlsManager:HandlePopupShown (Blizzard_GamepadSharedUtility/
+	-- FrameControlsManager.lua:563, securely wrapped; Daylight UI's manager(), Pad.lua:87-91:
+	-- only while InputUtil.IsGamepadUIEnabled()), and gives it back with HandlePopupHide (:585) as
+	-- that frame hides. Its later openings are Pad.Popup's own. Out of a fight only, as Pad.Popup.
+	local function PadManager()
+		local IU, GM = rawget(_G, "InputUtil"), rawget(_G, "GamepadMode")
+		if type(IU) ~= "table" or type(IU.IsGamepadUIEnabled) ~= "function" or type(GM) ~= "table" then return nil end
+		local ok, on = pcall(IU.IsGamepadUIEnabled)
+		if not ok or on ~= true then return nil end
+		local m = GM.FrameControlsManager
+		if type(m) ~= "table" or type(m.HandlePopupShown) ~= "function"
+			or type(m.HandlePopupHide) ~= "function" then return nil end
+		return m
+	end
+	function I.PopupUp(frame)
+		if type(frame.IsVisible) ~= "function" then return false end
+		if I.Fighting() then
+			I.AfterFight(function() I.PopupUp(frame) end, frame, "popupUp")
+			return false
+		end
+		local secret = rawget(_G, "issecretvalue")
+		local okV, up = pcall(frame.IsVisible, frame)
+		if not okV or (secret and secret(up)) or up ~= true then return false end
+		local m = PadManager()
+		if not m then return false end
+		local ok, err = pcall(m.HandlePopupShown, m, frame)
+		if not ok then
+			if geterrorhandler then geterrorhandler()(err) end
+			return false
+		end
+		frame.__gloweyPopupUp = true
+		if not rawget(frame, "__gloweyPopupHook") then
+			frame.__gloweyPopupHook = true
+			frame:HookScript("OnHide", function(self)
+				if not rawget(self, "__gloweyPopupUp") then return end
+				-- (Cleared in a fight too: its next opening is Pad.Popup's, never handed back twice.)
+				self.__gloweyPopupUp = nil
+				if I.Fighting() then return end
+				local hm = PadManager()
+				if hm then pcall(hm.HandlePopupHide, hm, self) end
+			end)
+		end
+		return true
+	end
 	local POPUP_READ = { 2, 8, 1 }
 	function H.PadPopup(host, frame, close, opts)
 		if host.standalone or type(frame) ~= "table" or type(frame.HookScript) ~= "function" then return false end
@@ -3554,7 +3603,10 @@ lib.impl = (function()
 			if not ok then
 				frame.__gloweyPopup = nil
 				if geterrorhandler then geterrorhandler()(err) end
+				return false
 			end
+			I.PopupUp(frame)
+			return true
 		end
 		-- (HookScript on a protected frame in a fight is refused: after it, as Dock does.)
 		local prot = false
@@ -3565,10 +3617,9 @@ lib.impl = (function()
 		end
 		if prot and I.Fighting() then
 			I.AfterFight(wire, frame, "popup")
-		else
-			wire()
+			return true
 		end
-		return true
+		return wire()
 	end
 	-- Daylight UI's options window is open (one fading out counts as closed).
 	function H.OptionsShown(host)
