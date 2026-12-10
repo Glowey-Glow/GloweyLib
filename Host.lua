@@ -3544,6 +3544,15 @@ lib.impl = (function()
 	-- FrameControlsManager.lua:563, securely wrapped; Daylight UI's manager(), Pad.lua:87-91:
 	-- only while InputUtil.IsGamepadUIEnabled()), and gives it back with HandlePopupHide (:585) as
 	-- that frame hides. Its later openings are Pad.Popup's own. Out of a fight only, as Pad.Popup.
+	-- Daylight UI gives every popup it handed the D-pad back as a fight starts (Pad.lua:1525-1556,
+	-- handBack at PLAYER_REGEN_DISABLED, before the lockdown; FrameHidden on each in its own `told`
+	-- list), so the D-pad is the character's in the fight. A frame PopupUp handed over is not in
+	-- that list, so PopupUp gives it back itself at the same moment (PopupHandBack), and one that
+	-- hides in a fight before that could run is given back after it (PopupHidden). A hand-over
+	-- asked in a fight waits for its end and then one frame more: Daylight UI re-announces its
+	-- windows in that same PLAYER_REGEN_ENABLED (takeBack, Pad.lua:1558-1590; its `fight` flag,
+	-- :84, is down only then), so the pane is handed the D-pad after them, not before.
+	S.popupUp = S.popupUp or setmetatable({}, { __mode = "k" })   -- frames PopupUp handed the D-pad
 	local function PadManager()
 		local IU, GM = rawget(_G, "InputUtil"), rawget(_G, "GamepadMode")
 		if type(IU) ~= "table" or type(IU.IsGamepadUIEnabled) ~= "function" or type(GM) ~= "table" then return nil end
@@ -3554,33 +3563,120 @@ lib.impl = (function()
 			or type(m.HandlePopupHide) ~= "function" then return nil end
 		return m
 	end
-	function I.PopupUp(frame)
+	-- Whether the game lists frame (listed already by Pad.Popup's own OnShow: nothing to hand
+	-- over; no longer listed: nothing to give back). nil when its list can't be read.
+	local function Listed(m, frame)
+		local list = rawget(m, "shownFrames")
+		if type(list) ~= "table" then return nil end
+		for _, f in ipairs(list) do if f == frame then return true end end
+		return false
+	end
+	local function Shown(frame)
+		local secret = rawget(_G, "issecretvalue")
+		local ok, up = pcall(frame.IsVisible, frame)
+		return ok and not (secret and secret(up)) and up == true
+	end
+	-- Hears a fight's start (and the controller UI going off) only while PopupUp holds a frame.
+	function I.PopupWatch()
+		local f = S.popupFrame
+		if next(S.popupUp) == nil then
+			if f then f:UnregisterAllEvents() end
+			return
+		end
+		if not f then
+			f = CreateFrame("Frame")
+			f:SetScript("OnEvent", function(_, event, ...) lib.impl.PopupEvent(event, ...) end)
+			S.popupFrame = f
+		end
+		f:RegisterEvent("PLAYER_REGEN_DISABLED")
+		pcall(f.RegisterEvent, f, "ADDON_RESTRICTION_STATE_CHANGED")
+		pcall(f.RegisterEvent, f, "INPUT_DEVICE_INTERFACE_TRANSITION")
+	end
+	local function Forget(frame)
+		S.popupUp[frame] = nil
+		frame.__gloweyPopupUp = nil
+	end
+	function I.PopupEvent(event, kind, state)
+		if event == "INPUT_DEVICE_INTERFACE_TRANSITION" then
+			-- (The game's list starts over, as Daylight UI's told does: Pad.lua:1601-1608.)
+			for frame in pairs(S.popupUp) do Forget(frame) end
+			I.PopupWatch()
+			return
+		end
+		if event == "ADDON_RESTRICTION_STATE_CHANGED" then
+			local E = rawget(_G, "Enum")
+			local kinds = type(E) == "table" and E.AddOnRestrictionType or nil
+			local states = type(E) == "table" and E.AddOnRestrictionState or nil
+			if type(kinds) ~= "table" or kind ~= kinds.Combat then return end
+			if type(states) == "table" and state == states.Inactive then return end
+		end
+		I.PopupHandBack()
+	end
+	-- A fight starts: every frame PopupUp handed the D-pad gives it back, as Daylight UI's handBack.
+	-- (Inside the restriction's own event it reports "not active", and PLAYER_REGEN_DISABLED comes
+	-- before the lockdown: Pad.lua:1522-1524. Already too late: kept, and PopupHidden covers it.)
+	function I.PopupHandBack()
+		if I.Fighting() then return end
+		local m = PadManager()
+		for frame in pairs(S.popupUp) do
+			Forget(frame)
+			if m then pcall(m.HandlePopupHide, m, frame) end
+		end
+		I.PopupWatch()
+	end
+	-- A frame PopupUp handed the D-pad hides. In a fight the game's calls wait: after it, one still
+	-- hidden is given back (else it stays listed, and the game keeps the D-pad on the UI with nothing
+	-- shown: FrameControlsManager.lua:542-547), one shown again stays ours until it hides.
+	function I.PopupHidden(frame)
+		if not S.popupUp[frame] then return end
+		Forget(frame)
+		I.PopupWatch()
+		if I.Fighting() then
+			I.AfterFight(function() lib.impl.PopupBackLater(frame) end, frame, "popupBack")
+			return
+		end
+		local m = PadManager()
+		if m then pcall(m.HandlePopupHide, m, frame) end
+	end
+	function I.PopupBackLater(frame)
+		local m = PadManager()
+		if not m or Listed(m, frame) == false then return end
+		if Shown(frame) then
+			S.popupUp[frame] = true
+			frame.__gloweyPopupUp = true
+			I.PopupWatch()
+			return
+		end
+		pcall(m.HandlePopupHide, m, frame)
+	end
+	-- late: asked from a fight's end (AfterFight): wait one frame, for Daylight UI's takeBack.
+	function I.PopupUp(frame, late)
 		if type(frame.IsVisible) ~= "function" then return false end
 		if I.Fighting() then
-			I.AfterFight(function() I.PopupUp(frame) end, frame, "popupUp")
+			I.AfterFight(function() lib.impl.PopupUp(frame, true) end, frame, "popupUp")
 			return false
 		end
-		local secret = rawget(_G, "issecretvalue")
-		local okV, up = pcall(frame.IsVisible, frame)
-		if not okV or (secret and secret(up)) or up ~= true then return false end
+		if late then
+			local timer = rawget(_G, "C_Timer")
+			if type(timer) == "table" and type(timer.After) == "function" then
+				timer.After(0, function() lib.impl.PopupUp(frame) end)
+				return false
+			end
+		end
+		if not Shown(frame) or S.popupUp[frame] then return false end
 		local m = PadManager()
-		if not m then return false end
+		if not m or Listed(m, frame) then return false end
 		local ok, err = pcall(m.HandlePopupShown, m, frame)
 		if not ok then
 			if geterrorhandler then geterrorhandler()(err) end
 			return false
 		end
+		S.popupUp[frame] = true
 		frame.__gloweyPopupUp = true
+		I.PopupWatch()
 		if not rawget(frame, "__gloweyPopupHook") then
 			frame.__gloweyPopupHook = true
-			frame:HookScript("OnHide", function(self)
-				if not rawget(self, "__gloweyPopupUp") then return end
-				-- (Cleared in a fight too: its next opening is Pad.Popup's, never handed back twice.)
-				self.__gloweyPopupUp = nil
-				if I.Fighting() then return end
-				local hm = PadManager()
-				if hm then pcall(hm.HandlePopupHide, hm, self) end
-			end)
+			frame:HookScript("OnHide", function(self) lib.impl.PopupHidden(self) end)
 		end
 		return true
 	end
@@ -3598,14 +3694,14 @@ lib.impl = (function()
 		if type(close) ~= "function" then close = opts.close end
 		if type(frame.padKeys) ~= "table" then return false end
 		frame.__gloweyPopup = true
-		local function wire()
+		local function wire(late)
 			local ok, err = pcall(popup, frame, type(close) == "function" and close or nil)
 			if not ok then
 				frame.__gloweyPopup = nil
 				if geterrorhandler then geterrorhandler()(err) end
 				return false
 			end
-			I.PopupUp(frame)
+			I.PopupUp(frame, late)
 			return true
 		end
 		-- (HookScript on a protected frame in a fight is refused: after it, as Dock does.)
@@ -3616,7 +3712,7 @@ lib.impl = (function()
 			prot = not okP or (secret and (secret(p) or secret(explicit))) or p == true or explicit == true
 		end
 		if prot and I.Fighting() then
-			I.AfterFight(wire, frame, "popup")
+			I.AfterFight(function() wire(true) end, frame, "popup")
 			return true
 		end
 		return wire()

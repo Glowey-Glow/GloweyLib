@@ -481,8 +481,9 @@ lib.impl = (function()
 			Safe(p.placed, p.res)
 		end
 		for _, n in ipairs(h.neighbors) do
-			if n.snapped and not n.dragged then Safe(n.restore) end
+			local was = n.snapped and not n.dragged
 			n.snapped, n.dragged, n.at = nil, nil, nil
+			if was then Safe(n.restore) end
 		end
 		for _, fn in ipairs(h.listeners) do Safe(fn, nil) end
 	end
@@ -552,8 +553,7 @@ lib.impl = (function()
 			-- left out of the solve, so no pane folds for it, and goes back to its own spot if it was
 			-- snapped and not dragged, as when the host closes.)
 			if not D.NeighborWanted(n) then
-				if n.snapped and not n.dragged then Safe(n.restore) end
-				n.snapped = nil
+				D.Unsnap(n)
 			elseif not neighbor and not n.dragged and Visible(n.frame, true) then
 				local r = D.RectOf(n.frame)
 				if r then
@@ -802,9 +802,10 @@ lib.impl = (function()
 	-- move(x, top) (UIParent units: its top-left corner; the owner anchors it and tells the room),
 	-- restore() (back to its own spot),
 	-- want() (MINOR 3, optional: false while it should not stand beside the host, the owner's
-	--   "Floating"; it is then left out of the solve, so no pane folds for it, and put back by
-	--   restore() if it was snapped and not dragged. Asked at every look. The owner calls
-	--   Dock.Run(key, true) when its answer changes),
+	--   "Floating"; only false: nil, an answer not made yet, counts as wanted. It is then left out
+	--   of the solve, so no pane folds for it, and put back by restore() if it was snapped and not
+	--   dragged (marked unsnapped first, so restore() may call Dock.Run). Asked at every look. The
+	--   owner calls Dock.Run(key, true) when its answer changes),
 	-- live() (MINOR 3, optional: true while the owner is resizing it by hand, a grip drag: its size
 	--   changes are not looked at, one look per pixel being a full solve. The owner calls
 	--   Dock.Look(key) once when the drag ends).
@@ -833,8 +834,7 @@ lib.impl = (function()
 			-- (Hidden with UIParent, Alt+Z: it still says it's shown, nothing changes.)
 			if self:IsShown() then return end
 			-- (Shut while beside the host: back at its own spot, where its next opening is.)
-			if spec.snapped and not spec.dragged then Safe(spec.restore) end
-			spec.snapped = nil
+			D.Unsnap(spec)
 		elseif script == "OnSizeChanged" then
 			-- (Resized by hand: one look when the drag ends, the owner's Dock.Look.)
 			if type(spec.live) == "function" and D.NeighborAsk(spec, "live") then return end
@@ -844,13 +844,23 @@ lib.impl = (function()
 		if h.host then lib.impl.Look(key) end
 	end
 
-	-- Whether the owner wants the neighbor beside the host now (no want(): always). A want() that
-	-- errors counts as wanted (the old behavior).
+	-- A neighbor leaves the host's side: back home by its owner's restore() if the dock put it there
+	-- (snapped, not dragged since). Marked unsnapped first, so a restore() that runs Dock.Run at
+	-- once finds nothing left to restore (it would restore again, and again).
+	function D.Unsnap(n)
+		local was = n.snapped and not n.dragged
+		n.snapped = nil
+		if was then Safe(n.restore) end
+	end
+
+	-- Whether the owner wants the neighbor beside the host now (no want(): always). Only a want()
+	-- that answers false leaves it out: nil (no answer yet, a fresh character's setting) keeps the
+	-- default, beside the host, and so does a want() that errors (the old behavior).
 	function D.NeighborWanted(n)
 		if type(n) ~= "table" or type(n.want) ~= "function" then return true end
 		local yes, failed = D.NeighborAsk(n, "want")
 		if failed then return true end
-		return yes and true or false
+		return yes ~= false
 	end
 
 	-- An owner's question to a neighbor (want, live), asked at every look and every size change:

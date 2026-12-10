@@ -917,7 +917,9 @@ eq(H.PadPopup(prot, nil, { keys = keys }), true, "in a fight: will be wired")
 eq(#PAD_SHOWN, 1, "nothing in the fight")
 FIGHT = false
 Fire("PLAYER_REGEN_ENABLED")
-eq(#PAD_SHOWN, 2, "after the fight: the D-pad handed over")
+eq(#PAD_SHOWN, 1, "the fight's end: not before Daylight UI's takeBack in the same event")
+RunTimers(0)
+eq(#PAD_SHOWN, 2, "after the fight, one frame on: the D-pad handed over")
 eq(PAD_SHOWN[2], prot, "to the protected frame")
 -- A plain frame wired in a fight while up: handed over after it.
 local plain = CreateFrame("Frame", nil, UIParent)
@@ -926,8 +928,152 @@ eq(H.PadPopup(plain, nil, { keys = keys }), true, "plain frame in a fight: wired
 eq(#PAD_SHOWN, 2, "no hand-over in the fight")
 FIGHT = false
 Fire("PLAYER_REGEN_ENABLED")
+RunTimers(0)
 eq(#PAD_SHOWN, 3, "after the fight: handed over")
 eq(PAD_SHOWN[3], plain, "to the plain frame")
+""")
+    return s
+
+
+# The game's FrameControlsManager as its list (FrameControlsManager.lua:405 FrameShown refuses a
+# frame already listed, :484-492 FrameHidden removes it, :585 HandlePopupHide = FrameHidden), and
+# Daylight UI 2.8.1's Pad.Popup bookkeeping for its own popups (Pad.lua:1460-1471 OnShow/OnHide on
+# `told`, :1525-1556 handBack at PLAYER_REGEN_DISABLED delisting every told frame, `fight` until
+# PLAYER_REGEN_ENABLED, :1558).
+PAD_LIST_SETUP = r"""
+PAD_ON = true
+LISTED, PAD_SHOWN, PAD_HIDDEN = {}, {}, {}
+Enum.AddOnRestrictionType = { Combat = 0 }
+Enum.AddOnRestrictionState = { Inactive = 0, Active = 1 }
+local function idx(f) for i, x in ipairs(LISTED) do if x == f then return i end end return 0 end
+function IsListed(f) return idx(f) > 0 end
+InputUtil = { IsGamepadUIEnabled = function() return PAD_ON end }
+local m = { shownFrames = LISTED }
+function m:HandlePopupShown(f) PAD_SHOWN[#PAD_SHOWN + 1] = f if idx(f) == 0 then LISTED[#LISTED + 1] = f end end
+function m:FrameHidden(f) local i = idx(f) if i > 0 then table.remove(LISTED, i) end end
+function m:HandlePopupHide(f) PAD_HIDDEN[#PAD_HIDDEN + 1] = f self:FrameHidden(f) end
+GamepadMode = { FrameControlsManager = m }
+local told, duiFight = {}, false
+DaylightUI.Pad.Popup = function(frame, close)
+	POPUPS[#POPUPS + 1] = { frame, close }
+	frame.padPopup = true
+	frame:HookScript("OnShow", function(self)
+		if duiFight or FIGHT then return end
+		told[self] = true
+		m:HandlePopupShown(self)
+	end)
+	frame:HookScript("OnHide", function(self)
+		if not told[self] or FIGHT then return end
+		told[self] = nil
+		m:HandlePopupHide(self)
+	end)
+end
+local dui = CreateFrame("Frame")
+dui:RegisterEvent("PLAYER_REGEN_DISABLED")
+dui:RegisterEvent("PLAYER_REGEN_ENABLED")
+dui:SetScript("OnEvent", function(_, event)
+	if event == "PLAYER_REGEN_DISABLED" then
+		duiFight = true
+		for f in pairs(told) do told[f] = nil m:FrameHidden(f) end
+	else
+		duiFight = false
+		TAKEBACK = (TAKEBACK or 0) + 1
+	end
+end)
+"""
+
+
+@case
+def Host_pad_popup_fight_hand_back():
+    # A frame PopupUp handed the D-pad (up when wired) is not in Daylight UI's own list, so its
+    # handBack skips it: PopupUp gives it back itself as a fight starts, and one that hides in a
+    # fight is given back after it, so nothing hidden stays listed for the D-pad.
+    s = State()
+    s.run(FIGHT_SETUP + POPUP_DUI + PAD_LIST_SETUP)
+    s.load("Host.lua")
+    s.run(r"""
+local H = NS_TestAddon.Host
+local keys = { { key = "A" } }
+local baseD = Registered("PLAYER_REGEN_DISABLED")
+-- A: the pane up when wired, a fight starts with it open.
+local pane = CreateFrame("Frame", nil, UIParent)
+eq(H.PadPopup(pane, nil, { keys = keys }), true, "A: wired while up")
+eq(IsListed(pane), true, "A: the pane has the D-pad")
+eq(Registered("PLAYER_REGEN_DISABLED"), baseD + 1, "A: a fight's start heard while the pane holds it")
+-- (A control popup through Pad.Popup's own path.)
+local pop = CreateFrame("Frame", nil, UIParent)
+pop:Hide()
+H.PadPopup(pop, nil, { keys = keys })
+pop:Show()
+eq(IsListed(pop), true, "control popup has the D-pad")
+Fire("PLAYER_REGEN_DISABLED")
+FIGHT = true
+eq(IsListed(pop), false, "fight starts: Daylight UI gives its popup's D-pad back")
+eq(IsListed(pane), false, "fight starts: the pane gives it back too")
+eq(#LISTED, 0, "fight starts: the D-pad is the character's")
+eq(Registered("PLAYER_REGEN_DISABLED"), baseD, "A: nothing left to hear")
+pane:Hide()
+pop:Hide()
+FIGHT = false
+Fire("PLAYER_REGEN_ENABLED")
+RunTimers(0)
+eq(#LISTED, 0, "A: after the fight, both closed: nothing listed")
+pane:Show()
+eq(IsListed(pane), true, "A: its next opening is Pad.Popup's, and it gets the D-pad")
+pane:Hide()
+eq(#LISTED, 0, "A: and gives it back as it closes")
+-- B: the restriction's own event starts the fight.
+local b = CreateFrame("Frame", nil, UIParent)
+H.PadPopup(b, nil, { keys = keys })
+eq(IsListed(b), true, "B: handed over")
+Fire("ADDON_RESTRICTION_STATE_CHANGED", 0, 0)
+eq(IsListed(b), true, "B: the restriction going off is not a fight's start")
+Fire("ADDON_RESTRICTION_STATE_CHANGED", 0, 1)
+eq(IsListed(b), false, "B: the restriction coming on gives it back")
+b:Hide()
+-- C: the fight's start came too late to give it back (the lockdown first), and it hides in the fight.
+local c = CreateFrame("Frame", nil, UIParent)
+H.PadPopup(c, nil, { keys = keys })
+FIGHT = true
+Fire("PLAYER_REGEN_DISABLED")
+eq(IsListed(c), true, "C: in the lockdown nothing can be given back")
+c:Hide()
+eq(IsListed(c), true, "C: hidden in the fight: still listed")
+FIGHT = false
+Fire("PLAYER_REGEN_ENABLED")
+eq(IsListed(c), false, "C: after the fight the hidden pane is given back")
+eq(#LISTED, 0, "C: nothing hidden left listed")
+-- D: as C, but shown again before the fight ends: it stays listed and gives it back as it hides.
+local d = CreateFrame("Frame", nil, UIParent)
+H.PadPopup(d, nil, { keys = keys })
+FIGHT = true
+Fire("PLAYER_REGEN_DISABLED")
+d:Hide()
+d:Show()
+FIGHT = false
+Fire("PLAYER_REGEN_ENABLED")
+eq(IsListed(d), true, "D: up again after the fight: still the pane's")
+d:Hide()
+eq(IsListed(d), false, "D: given back as it hides")
+-- E: wired in a fight while up: handed over after Daylight UI's takeBack, not before it.
+local e = CreateFrame("Frame", nil, UIParent)
+FIGHT = true
+Fire("PLAYER_REGEN_DISABLED")
+eq(H.PadPopup(e, nil, { keys = keys }), true, "E: wired in a fight")
+FIGHT = false
+TAKEBACK = 0
+Fire("PLAYER_REGEN_ENABLED")
+eq(IsListed(e), false, "E: not in the fight's end event itself")
+eq(TAKEBACK, 1, "E: Daylight UI's takeBack ran")
+RunTimers(0)
+eq(IsListed(e), true, "E: one frame on: the D-pad handed over")
+-- F: the controller UI turned off and on: the game's list starts over, nothing of ours left.
+for i = #LISTED, 1, -1 do LISTED[i] = nil end
+Fire("INPUT_DEVICE_INTERFACE_TRANSITION")
+local hidden = #PAD_HIDDEN
+e:Hide()
+eq(#PAD_HIDDEN, hidden, "F: after the controller UI changed: nothing of ours to give back")
+eq(Registered("PLAYER_REGEN_DISABLED"), baseD, "F: nothing left to hear")
 """)
     return s
 
@@ -3329,6 +3475,64 @@ eq(MOVES, moves + 1, "Snap again: beside the host")
 eq(D.NeighborSnapped and D.NeighborSnapped("ah", WIN), true, "snapped again")
 D.NeighborDragged("ah", WIN)
 eq(D.NeighborSnapped and D.NeighborSnapped("ah", WIN), false, "dragged: not snapped")
+""")
+    return s
+
+
+@case
+def Dock_neighbor_want_nil_and_reentrant_restore():
+    # want() answering nil (no answer yet: a fresh character) keeps the default Snap; only false
+    # leaves the neighbor out. A restore() that runs Dock.Run at once puts it back home once (it is
+    # marked unsnapped before restore() is called), in the solve, on its hide, and as the host closes.
+    s = State()
+    s.load("Dock.lua", "PluginA")
+    s.run(DOCK_FRAMES + r"""
+local D = NS_PluginA.Dock
+WANT = nil
+D.Run("ah", true)
+RunTimers(1)
+eq(MOVES, 1, "want() nil: snapped beside the AH, the default Snap")
+eq(D.NeighborSnapped("ah", WIN), true, "want() nil: snapped")
+WANT = true
+D.Run("ah", true)
+RunTimers(1)
+-- restore() re-runs the dock at once (capped, so a loop ends the test instead of the stack).
+local depth = 0
+local function reentrant()
+	RESTORES = RESTORES + 1
+	Home()
+	depth = depth + 1
+	if depth < 50 then D.Run("ah", true) end
+	depth = depth - 1
+end
+local spec
+for _, n in ipairs(GloweyDock.state.hosts.ah.neighbors) do if n.frame == WIN then spec = n end end
+ok(spec ~= nil, "the neighbor spec")
+if not spec then return end
+spec.restore = reentrant
+WANT = false
+D.Run("ah", true)
+RunTimers(1)
+eq(RESTORES, 1, "Floating: put back home once, though restore() runs the dock")
+eq(D.NeighborSnapped("ah", WIN), false, "Floating: not snapped")
+-- The same on its hide and as the host closes.
+WANT = true
+D.Run("ah", true)
+RunTimers(1)
+eq(D.NeighborSnapped("ah", WIN), true, "Snap again")
+RESTORES = 0
+WIN:Hide()
+RunTimers(1)
+eq(RESTORES, 1, "hidden while snapped: put back home once")
+WIN:Show()
+D.Run("ah", true)
+RunTimers(1)
+eq(D.NeighborSnapped("ah", WIN), true, "snapped once more")
+RESTORES = 0
+AH:Hide()
+D.Run("ah", true)
+RunTimers(1)
+eq(RESTORES, 1, "the AH closes: put back home once")
 """)
     return s
 
