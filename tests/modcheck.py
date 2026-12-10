@@ -1192,6 +1192,159 @@ eq(rawget(p2, "padPopup"), true, "and is wired")
     return s
 
 
+# Daylight UI 2.8.1's Pad.Popup in full shape (Pad.lua:1450-1473): its fields first, then its two
+# hooks; RAISE_AT = "fields" raises after the fields, "hook" after the OnShow hook. The game's list
+# (shownFrames) is kept, as FrameControlsManager.lua:563-589 does.
+POPUP_FULL = r"""
+TOLD = {}
+local M = GamepadMode.FrameControlsManager
+M.shownFrames = {}
+M.HandlePopupShown = function(self, f) PAD_SHOWN[#PAD_SHOWN + 1] = f table.insert(self.shownFrames, f) end
+M.HandlePopupHide = function(self, f)
+	PAD_HIDDEN[#PAD_HIDDEN + 1] = f
+	for i, g in ipairs(self.shownFrames) do if g == f then table.remove(self.shownFrames, i) break end end
+end
+POPUP_CALLS = 0
+RAISE_AT = nil
+DaylightUI.Pad.Popup = function(frame, close)
+	POPUP_CALLS = POPUP_CALLS + 1
+	frame.padPopup = true
+	if close then frame.SmartNavigationCloseHandler = function() close() return true end end
+	if frame.padKeys then
+		frame.FocusGamepad = function() end
+		frame.UnfocusGamepad = function() end
+	end
+	if RAISE_AT == "fields" then error("popup broke after its fields") end
+	frame:HookScript("OnShow", function(self)
+		if FIGHT then return end
+		TOLD[self] = true
+		M:HandlePopupShown(self)
+	end)
+	if RAISE_AT == "hook" then error("popup broke after its OnShow hook") end
+	frame:HookScript("OnHide", function(self)
+		if not TOLD[self] or FIGHT then return end
+		TOLD[self] = nil
+		M:HandlePopupHide(self)
+	end)
+end
+function Listed(f) for _, g in ipairs(GamepadMode.FrameControlsManager.shownFrames) do if g == f then return true end end return false end
+"""
+
+
+@case
+def Host_pad_popup_raise_puts_fields_back():
+    # G-R2-1: Pad.Popup raising after its fields but before any hook: the frame is as before the
+    # call (padPopup, SmartNavigationCloseHandler, FocusGamepad, UnfocusGamepad all put back), so
+    # it may be wired again.
+    s = State()
+    s.run(FIGHT_SETUP + POPUP_DUI + GAMEPAD_SETUP + POPUP_FULL)
+    s.load("Host.lua")
+    s.run(r"""
+local H = NS_TestAddon.Host
+geterrorhandler = function() return function() end end
+local pane = CreateFrame("Frame", nil, UIParent)
+pane:Hide()
+local myClose = function() return true end
+pane.SmartNavigationCloseHandler = myClose
+RAISE_AT = "fields"
+eq(H.PadPopup(pane, function() end, { keys = { { key = "A" } } }), false, "raised: false")
+eq(rawget(pane, "padPopup"), nil, "padPopup put back")
+eq(rawget(pane, "SmartNavigationCloseHandler"), myClose, "its own close handler put back")
+eq(rawget(pane, "FocusGamepad"), nil, "FocusGamepad put back")
+eq(rawget(pane, "UnfocusGamepad"), nil, "UnfocusGamepad put back")
+eq(rawget(pane, "padKeys"), nil, "keys put back")
+eq(rawget(pane, "HookScript"), nil, "no HookScript left on the frame")
+RAISE_AT = nil
+eq(H.PadPopup(pane, nil, { keys = { { key = "A" } } }), true, "wired again once Pad.Popup works")
+eq(POPUP_CALLS, 2, "Pad.Popup called again")
+""")
+    return s
+
+
+@case
+def Host_pad_popup_raise_after_hook_gives_back():
+    # G-R2-1: Pad.Popup raising after its OnShow hook got in (that hook can't be taken off): its
+    # fields stay as it set them, the frame is refused from then on (no second set of hooks), and a
+    # listing its OnShow hook makes is given back as the frame hides (after a fight, in one).
+    s = State()
+    s.run(FIGHT_SETUP + POPUP_DUI + GAMEPAD_SETUP + POPUP_FULL)
+    s.load("Host.lua")
+    s.run(r"""
+local H = NS_TestAddon.Host
+local errs = 0
+geterrorhandler = function() return function() errs = errs + 1 end end
+local pane = CreateFrame("Frame", nil, UIParent)
+pane:Hide()
+RAISE_AT = "hook"
+eq(H.PadPopup(pane, nil, { keys = { { key = "A" } } }), false, "raised: false")
+eq(errs, 1, "reported")
+eq(rawget(pane, "padKeys"), nil, "our keys taken off")
+eq(rawget(pane, "__gloweyPopup"), nil, "not ours")
+eq(rawget(pane, "padPopup"), true, "Daylight UI's mark stays with its hook")
+eq(rawget(pane, "HookScript"), nil, "no HookScript left on the frame")
+RAISE_AT = nil
+eq(H.PadPopup(pane, nil, { keys = { { key = "A" } } }), false, "refused from then on")
+eq(POPUP_CALLS, 1, "no second set of hooks")
+pane:Show()
+eq(Listed(pane), true, "its OnShow hook lists it")
+pane:Hide()
+eq(Listed(pane), false, "hidden: given back")
+eq(#PAD_HIDDEN, 1, "once")
+pane:Show()
+FIGHT = true
+pane:Hide()
+eq(Listed(pane), true, "hidden in a fight: waits")
+FIGHT = false
+Fire("PLAYER_REGEN_ENABLED")
+eq(Listed(pane), false, "after the fight: given back")
+eq(#PAD_HIDDEN, 2, "once more")
+-- A working wiring has Daylight UI's own OnHide: ours is not added, nothing given back twice.
+local ok2 = CreateFrame("Frame", nil, UIParent)
+ok2:Hide()
+eq(H.PadPopup(ok2, nil, { keys = { { key = "A" } } }), true, "a working Pad.Popup: wired")
+eq(rawget(ok2, "__gloweyPopupStray"), nil, "no stray hook")
+ok2:Show()
+ok2:Hide()
+eq(#PAD_HIDDEN, 3, "given back once, by Daylight UI's hook")
+""")
+    return s
+
+
+@case
+def Host_popup_then_window_one_or_other():
+    # ADV-1: a frame PadPopup wired, then passed to Host.Window or Guide's Pad.Follow, is not also
+    # followed as a window (Daylight UI's Pad.Follow / Motion.Window): one or the other.
+    s = State()
+    s.run(FIGHT_SETUP + POPUP_DUI + r"""
+FOLLOWS, MOTIONS = {}, {}
+DaylightUI.Pad.Follow = function(f) FOLLOWS[#FOLLOWS + 1] = f end
+DaylightUI.Pad.On = function() return true end
+DaylightUI.Motion = { Window = function(f) MOTIONS[#MOTIONS + 1] = f end, Vanish = function() end, Shown = function() end }
+""")
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(r"""
+local H = NS_TestAddon.Host
+local pane = CreateFrame("Frame", nil, UIParent)
+eq(H.PadPopup(pane, nil, { keys = { { key = "A" } } }), true, "wired as a popup")
+ok(H.Window(pane, { close = function() end }) ~= nil, "Host.Window ran")
+eq(#FOLLOWS, 0, "Host.Window: not followed by Pad.Follow")
+eq(#MOTIONS, 0, "Host.Window: not followed by Motion.Window")
+NS_TestAddon.Pad.Follow(pane, function() end)
+eq(#FOLLOWS, 0, "Guide's Pad.Follow: not followed")
+-- A Daylight UI popup of its own (padPopup) too.
+local dd = CreateFrame("Frame", nil, UIParent)
+dd.padPopup = true
+NS_TestAddon.Pad.Follow(dd, function() end)
+eq(#FOLLOWS, 0, "Daylight UI's own popup: not followed")
+-- A plain window still is.
+local win = CreateFrame("Frame", nil, UIParent)
+H.Window(win, { close = function() end })
+eq(#FOLLOWS + #MOTIONS, 1, "a plain window: followed")
+""")
+    return s
+
+
 @case
 def Guide_pad_waits_out_a_fight():
     s = State()

@@ -47,7 +47,8 @@
 -- row's whole width; and GloweyLib's Dock.lua (MINOR 1) is new beside it;
 -- MINOR 18, PadPopup: one of our frames inside a Daylight UI window (Glowey's Recipes' Docked Pane)
 -- takes the controller as Daylight UI's Pad.Popup does, with keys of its own (a secure A on a row
--- that casts or uses an item), from the Daylight UI version that call was read in (2.8.1) only.
+-- that casts or uses an item), from Daylight UI 2.8.1 (the version that call was read in) on; a
+-- newer one is let through, its call checked and pcall'd, and its raise lands on the fallback.
 -- With Daylight UI they use its public API first,
 -- and a few of its inside parts (Motion, Sound, Pad, Win.Feel / Win.Room) only after a type check,
 -- a version check (I.DuiAtLeast) and a pcall, with a fallback of the game's own.
@@ -3540,12 +3541,20 @@ lib.impl = (function()
 	--   failed(frame) = the caller's fallback for a wiring put off past a fight that then fails.
 	-- Returns true once frame is wired (or will be, after a fight for a protected frame: should
 	-- Pad.Popup raise then, that true was early and opts.failed(frame) runs instead), false
-	-- standalone, without Daylight UI 2.8.1 or its Pad.Popup (a version that can't be read counts
-	-- as older), for a frame already followed as a
+	-- standalone, on a Daylight UI older than 2.8.1 (newer ones are let through; one whose version
+	-- can't be read counts as older) or without its Pad.Popup, for a frame already followed as a
 	-- window (Host.Window / Guide's Pad.Follow: one frame is one or the other), with no padKeys, or
 	-- when Pad.Popup raised (reported): the caller's fallback (the mouse, its own row clicks)
 	-- applies. Wired once per frame. (Pad.Popup's later shape is unknown: a newer Daylight UI whose
-	-- call raises lands on that false.)
+	-- call raises lands on that false.) Host.Window and Guide's Pad.Follow in turn leave a popup
+	-- frame unfollowed (__gloweyPopup or Daylight UI's padPopup).
+	-- A raise: our own marks (padKeys, padWanted, __gloweyPopup) are always taken off. Pad.Popup
+	-- (2.8.1: Pad.lua:1451-1460) first sets padPopup, SmartNavigationCloseHandler, FocusGamepad and
+	-- UnfocusGamepad, then hooks OnShow and OnHide (:1463-1472). A raise before its first hook: those
+	-- fields are put back too, the frame is as before the call and may be wired again. A raise after
+	-- a hook got in: a hook can't be taken off, so Daylight UI's fields stay as it set them (its
+	-- padPopup makes PadPopup refuse the frame from then on), and an OnHide of ours gives back a
+	-- listing its OnShow hook left with no OnHide to match (out of a fight; after one otherwise).
 	-- Pad.Popup hands the D-pad over from its OnShow hook only, so a frame already up as it is wired
 	-- (the pane open before the call, a protected one wired after a fight) would wait for its next
 	-- opening. PopupUp hands it over now through the game's own call Pad.Popup makes,
@@ -3695,6 +3704,24 @@ lib.impl = (function()
 		return true
 	end
 	local POPUP_READ = { 2, 8, 1 }
+	-- What Daylight UI 2.8.1's Pad.Popup sets on the frame before its hooks (Pad.lua:1451-1460).
+	local POPUP_FIELDS = { "padPopup", "SmartNavigationCloseHandler", "FocusGamepad", "UnfocusGamepad" }
+	-- A Pad.Popup that raised after hooking OnShow: the game may list the frame as it shows with no
+	-- hook of Daylight UI's to give it back. Ours does, once listed and hidden (as PopupHidden).
+	function I.PopupStray(frame)
+		if rawget(frame, "__gloweyPopupStray") then return end
+		frame.__gloweyPopupStray = true
+		frame:HookScript("OnHide", function(self) lib.impl.PopupStrayHidden(self) end)
+	end
+	function I.PopupStrayHidden(frame)
+		if I.Fighting() then
+			I.AfterFight(function() lib.impl.PopupStrayHidden(frame) end, frame, "popupStray")
+			return
+		end
+		local m = PadManager()
+		if not m or Listed(m, frame) ~= true or Shown(frame) then return end
+		pcall(m.HandlePopupHide, m, frame)
+	end
 	function H.PadPopup(host, frame, close, opts)
 		if host.standalone or type(frame) ~= "table" or type(frame.HookScript) ~= "function" then return false end
 		if rawget(frame, "__gloweyPopup") then return true end
@@ -3711,12 +3738,26 @@ lib.impl = (function()
 		local failed = type(opts.failed) == "function" and opts.failed or nil
 		frame.__gloweyPopup = true
 		-- late: wired after a fight, the caller long since told true: a raise then is told through
-		-- opts.failed(frame) (its fallback). Either way the frame is left as it was before the call.
+		-- opts.failed(frame) (its fallback). What a raise leaves: see the comment above.
 		local function wire(late)
+			local was = {}
+			for _, k in ipairs(POPUP_FIELDS) do was[k] = rawget(frame, k) end
+			-- (Counts the hooks Pad.Popup gets in: frame's own HookScript, for the call only.)
+			local hooks, real, own = 0, frame.HookScript, rawget(frame, "HookScript")
+			rawset(frame, "HookScript", function(self, ...)
+				real(self, ...)
+				hooks = hooks + 1
+			end)
 			local ok, err = pcall(popup, frame, type(close) == "function" and close or nil)
+			rawset(frame, "HookScript", own)
 			if not ok then
 				frame.__gloweyPopup = nil
 				frame.padKeys, frame.padWanted = keys0, wanted0
+				if hooks == 0 then
+					for _, k in ipairs(POPUP_FIELDS) do frame[k] = was[k] end
+				else
+					I.PopupStray(frame)
+				end
 				if geterrorhandler then geterrorhandler()(err) end
 				if late and failed then
 					local okF, errF = pcall(failed, frame)
@@ -4450,9 +4491,11 @@ lib.impl = (function()
 		S.wins[frame] = opts
 		local motion = I.Kit("Motion")
 		local mode = "own"
+		-- (A Host.PadPopup / Daylight UI popup frame isn't followed as a window too: one or the other.)
+		local popup = rawget(frame, "__gloweyPopup") or rawget(frame, "padPopup")
 		if opts.room ~= nil and I.RoomKit() then
 			mode = "room"
-		elseif not frame.__gloweyFollowed and KitFn(motion, "Window") and KitFn(motion, "Vanish") and KitFn(motion, "Shown") then
+		elseif not popup and not frame.__gloweyFollowed and KitFn(motion, "Window") and KitFn(motion, "Vanish") and KitFn(motion, "Shown") then
 			mode = "motion"
 		end
 		frame.__gloweyWin = mode
@@ -4486,7 +4529,7 @@ lib.impl = (function()
 			if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, name) end
 			if frame:IsShown() then esc:Show() end
 		end
-		if mode ~= "motion" and not frame.__gloweyFollowed then
+		if mode ~= "motion" and not popup and not frame.__gloweyFollowed then
 			local follow = KitFn(I.Kit("Pad"), "Follow")
 			if follow and pcall(follow, frame, function() lib.impl.Escape(frame) end) then frame.__gloweyFollowed = true end
 		end

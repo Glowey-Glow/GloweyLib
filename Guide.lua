@@ -180,7 +180,8 @@ lib.impl = (function()
 	--   Pad.Leaving(frame), Pad.Returning(frame)  the cursor off a window that's going (before its
 	--                              Hide), and back on one caught as it went
 	-- A frame is followed once only: the kit's Follow hooks it on every call (DaylightUI/Pad.lua:1093-
-	-- 1104). frame.__gloweyFollowed marks one followed here or by Host.Window (Host.lua).
+	-- 1104). frame.__gloweyFollowed marks one followed here or by Host.Window (Host.lua). A popup
+	-- frame (Host.PadPopup's __gloweyPopup, Daylight UI's padPopup) is never followed.
 	-- Nothing runs while no window of ours is open.
 	-- ---------------------------------------------------------------------------------------------
 
@@ -278,6 +279,8 @@ lib.impl = (function()
 
 	function Pad.Follow(frame, close)
 		if type(frame) ~= "table" or Followed(frame) then return end
+		-- (A Host.PadPopup / Daylight UI popup frame isn't followed as a window too: one or the other.)
+		if rawget(frame, "__gloweyPopup") or rawget(frame, "padPopup") then return end
 		local P = Kit()
 		if not (P and type(P.Follow) == "function") then return end
 		padFollowed[frame] = true
