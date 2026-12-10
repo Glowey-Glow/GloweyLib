@@ -2889,6 +2889,101 @@ eq(top, 768, "kept on the screen at the top")
     return s
 
 
+DOCK_FRAMES = r"""
+REAL_GEOMETRY = true
+local D = NS_PluginA.Dock
+AH = CreateFrame("Frame", "AuctionHouseFrame", UIParent)
+AH:SetSize(960, 620)
+AH:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -100)
+AH:Show()
+-- Gear's pane: docked on the right unless it must fold for the profession window.
+GEAR = CreateFrame("Frame", nil, UIParent)
+GEAR:SetSize(340, 620)
+GEAR_RES = nil
+D.Pane("ah", { id = "gear", frame = GEAR, width = 340, order = 1, want = function() return true end,
+	placed = function(res) GEAR_RES = res GEAR:SetShown(res.mode == "docked") end })
+-- Recipes' window: 700 wide, at home on the left of the screen.
+WIN = CreateFrame("Frame", nil, UIParent)
+WIN:SetSize(700, 500)
+function Home() WIN:ClearAllPoints() WIN:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 114, -200) end
+Home()
+WIN:Show()
+WANT, LIVE = true, false
+MOVES, RESTORES = 0, 0
+D.Neighbor("ah", { frame = WIN,
+	move = function(x, top) MOVES = MOVES + 1 WIN:ClearAllPoints() WIN:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, top) end,
+	restore = function() RESTORES = RESTORES + 1 Home() end,
+	want = function() return WANT end,
+	live = function() return LIVE end })
+RUNS = 0
+local run = GloweyDock.impl.Run
+GloweyDock.impl.Run = function(...) RUNS = RUNS + 1 return run(...) end
+"""
+
+
+@case
+def Dock_neighbor_want():
+    # Recipes' Floating (W2): a neighbor whose want() is false never moves, no pane folds for it,
+    # and one snapped beside the host goes back home; NeighborSnapped (W3) says when it is snapped.
+    s = State()
+    s.load("Dock.lua", "PluginA")
+    s.run(DOCK_FRAMES + r"""
+local D = NS_PluginA.Dock
+D.Run("ah", true)
+RunTimers(1)
+eq(MOVES, 1, "wanted: moved beside the group")
+eq(GEAR_RES and GEAR_RES.mode, "tab", "wanted: Gear folds to make room")
+eq(D.NeighborSnapped and D.NeighborSnapped("ah", WIN), true, "snapped beside the host")
+WANT = false
+D.Run("ah", true)
+RunTimers(1)
+eq(RESTORES, 1, "Floating: put back home once")
+eq(WIN:GetLeft(), 114, "at its own spot")
+eq(GEAR_RES and GEAR_RES.mode, "docked", "Floating: Gear no longer folds for it")
+eq(D.NeighborSnapped and D.NeighborSnapped("ah", WIN), false, "no longer snapped")
+local moves = MOVES
+D.Run("ah", true)
+WIN:SetSize(720, 500)
+local hook = WIN:GetScript("OnSizeChanged") if hook then hook(WIN) end
+RunTimers(1)
+eq(MOVES, moves, "Floating: never moved again")
+eq(RESTORES, 1, "nor put back twice")
+WANT = true
+D.Run("ah", true)
+RunTimers(1)
+eq(MOVES, moves + 1, "Snap again: beside the host")
+eq(D.NeighborSnapped and D.NeighborSnapped("ah", WIN), true, "snapped again")
+D.NeighborDragged("ah", WIN)
+eq(D.NeighborSnapped and D.NeighborSnapped("ah", WIN), false, "dragged: not snapped")
+""")
+    return s
+
+
+@case
+def Dock_neighbor_live():
+    # A grip drag (W1/W5): the neighbor's size changes make no look while live() is true; one
+    # after it, as before.
+    s = State()
+    s.load("Dock.lua", "PluginA")
+    s.run(DOCK_FRAMES + r"""
+local D = NS_PluginA.Dock
+D.Run("ah", true)
+RunTimers(1)
+local hook = WIN:GetScript("OnSizeChanged")
+ok(hook ~= nil, "the size hook")
+RUNS = 0
+LIVE = true
+for i = 1, 10 do WIN:SetSize(700, 500 + i) if hook then hook(WIN) end end
+RunTimers(1)
+eq(RUNS, 0, "ten drag steps: no solve")
+LIVE = false
+if hook then hook(WIN) end
+RunTimers(1)
+ok(RUNS >= 1, "the size change after the drag: solved")
+""")
+    return s
+
+
 # ---------------------------------------------------------------------------------------------
 # Load: nothing but registering
 # ---------------------------------------------------------------------------------------------

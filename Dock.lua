@@ -47,15 +47,15 @@
 --   and the owners' own calls (Dock.Run).
 -- Nothing is placed again unless the answer changed.
 --
--- Shared (MINOR 2: Daylight UI's fixed frames and, with it too, the game's panels as obstacles;
--- MINOR 1: first):
+-- Shared (MINOR 3: a neighbor's want() and live(), Dock.NeighborSnapped; MINOR 2: Daylight UI's
+-- fixed frames and, with it too, the game's panels as obstacles; MINOR 1: first):
 -- one global, _G.GloweyDock; the copy with the highest MINOR provides the code
 -- (lib.impl), called at the time of each call. State is in lib.state.
 
 -- luacheck: read globals CreateFrame UIParent C_Timer
 
 local ADDON, ns = ...
-local MINOR = 2
+local MINOR = 3
 
 local lib = _G.GloweyDock
 if type(lib) ~= "table" then
@@ -493,7 +493,7 @@ lib.impl = (function()
 	-- would be carried on by the slide: DaylightUI\Windows\Feel.lua:116-127, the new anchor becomes
 	-- its rest and the slide's offset is added to it).
 	local function PlaceNeighbor(_, n, spot)
-		if not spot or n.dragged then return end
+		if not spot or n.dragged or not D.NeighborWanted(n) then return end
 		local r = D.RectOf(n.frame)
 		if r and math.abs(r.l - spot.x) < 0.5 and math.abs(r.t - spot.top) < 0.5 then
 			n.snapped = true
@@ -548,11 +548,16 @@ lib.impl = (function()
 		table.sort(panes, function(a, b) return a.order < b.order end)
 		local neighbor
 		for _, n in ipairs(h.neighbors) do
-			if not n.dragged and Visible(n.frame, true) then
+			-- (MINOR 3: a neighbor its owner doesn't want beside the host now (Recipes' Floating) is
+			-- left out of the solve, so no pane folds for it, and goes back to its own spot if it was
+			-- snapped and not dragged, as when the host closes.)
+			if not D.NeighborWanted(n) then
+				if n.snapped and not n.dragged then Safe(n.restore) end
+				n.snapped = nil
+			elseif not neighbor and not n.dragged and Visible(n.frame, true) then
 				local r = D.RectOf(n.frame)
 				if r then
 					neighbor = { w = r.r - r.l, h = r.t - r.b, n = n }
-					break
 				end
 			end
 		end
@@ -795,7 +800,15 @@ lib.impl = (function()
 
 	-- One of our free windows that stands beside the group while the host is up. spec: frame,
 	-- move(x, top) (UIParent units: its top-left corner; the owner anchors it and tells the room),
-	-- restore() (back to its own spot).
+	-- restore() (back to its own spot),
+	-- want() (MINOR 3, optional: false while it should not stand beside the host, the owner's
+	--   "Floating"; it is then left out of the solve, so no pane folds for it, and put back by
+	--   restore() if it was snapped and not dragged. Asked at every look. The owner calls
+	--   Dock.Run(key, true) when its answer changes),
+	-- live() (MINOR 3, optional: true while the owner is resizing it by hand, a grip drag: its size
+	--   changes are not looked at, one look per pixel being a full solve. The owner calls
+	--   Dock.Look(key) once when the drag ends).
+	-- An older Dock (MINOR 2) reads neither: the neighbor then snaps and is solved as before.
 	function D.Neighbor(key, spec, me)
 		D.Setup(me)
 		local h = H(key)
@@ -803,19 +816,56 @@ lib.impl = (function()
 		h.neighbors[#h.neighbors + 1] = spec
 		local f = spec.frame
 		if type(f) == "table" and type(f.HookScript) == "function" then
-			f:HookScript("OnShow", function() if h.host then lib.impl.Look(key) end end)
-			f:HookScript("OnHide", function(self)
-				-- (Hidden with UIParent, Alt+Z: it still says it's shown, nothing changes.)
-				if self:IsShown() then return end
-				-- (Shut while beside the host: back at its own spot, where its next opening is.)
-				if spec.snapped and not spec.dragged then Safe(spec.restore) end
-				spec.snapped = nil
-				if h.host then lib.impl.Look(key) end
-			end)
-			f:HookScript("OnSizeChanged", function() if h.host then lib.impl.Look(key) end end)
+			-- (Each through the newest impl at the time it fires: NeighborScript.)
+			for _, script in ipairs({ "OnShow", "OnHide", "OnSizeChanged" }) do
+				f:HookScript(script, function(self) lib.impl.NeighborScript(key, spec, script, self) end)
+			end
 		end
 		D.HookAll(key)
 		return spec
+	end
+
+	-- A neighbor's own script (Neighbor's hooks).
+	function D.NeighborScript(key, spec, script, self)
+		local h = S.hosts[key]
+		if not h then return end
+		if script == "OnHide" then
+			-- (Hidden with UIParent, Alt+Z: it still says it's shown, nothing changes.)
+			if self:IsShown() then return end
+			-- (Shut while beside the host: back at its own spot, where its next opening is.)
+			if spec.snapped and not spec.dragged then Safe(spec.restore) end
+			spec.snapped = nil
+		elseif script == "OnSizeChanged" then
+			-- (Resized by hand: one look when the drag ends, the owner's Dock.Look.)
+			if spec.live and Safe(spec.live) then return end
+			-- (Not wanted beside the host: its size is nothing to the group.)
+			if not D.NeighborWanted(spec) then return end
+		end
+		if h.host then lib.impl.Look(key) end
+	end
+
+	-- Whether the owner wants the neighbor beside the host now (no want(): always). A want() that
+	-- errors counts as wanted (the old behavior).
+	function D.NeighborWanted(n)
+		if type(n) ~= "table" or type(n.want) ~= "function" then return true end
+		local ok, yes = pcall(n.want)
+		if not ok then
+			local eh = rawget(_G, "geterrorhandler")
+			if eh then eh()(yes) end
+			return true
+		end
+		return yes and true or false
+	end
+
+	-- True while that neighbor stands snapped beside the host (placed there by the dock and not
+	-- dragged since): its spot now is not its home, so the owner must not save it as one.
+	function D.NeighborSnapped(key, frame)
+		local h = S.hosts[key]
+		if not h then return false end
+		for _, n in ipairs(h.neighbors) do
+			if n.frame == frame then return (n.snapped and not n.dragged) and true or false end
+		end
+		return false
 	end
 
 	-- The player dragged the neighbor: it stays where they put it until the host closes.
