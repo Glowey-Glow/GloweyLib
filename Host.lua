@@ -165,14 +165,20 @@ lib.impl = (function()
 	S.afterFight = S.afterFight or {}     -- [key][part] = fn
 	S.afterOrder = S.afterOrder or {}     -- { key, part } in the order first asked
 
-	function I.Fighting()
+	-- The combat restriction alone (C_RestrictedActions; false where the game has none).
+	function I.Restricted()
 		local R, E = rawget(_G, "C_RestrictedActions"), rawget(_G, "Enum")
 		local kinds = type(E) == "table" and E.AddOnRestrictionType or nil
 		local active = type(R) == "table" and R.IsAddOnRestrictionActive or nil
 		if type(active) == "function" and type(kinds) == "table" and kinds.Combat ~= nil then
 			local ok, on = pcall(function() return active(kinds.Combat) == true end)
-			if ok and on then return true end
+			return ok and on == true
 		end
+		return false
+	end
+
+	function I.Fighting()
+		if I.Restricted() then return true end
 		local lock = rawget(_G, "InCombatLockdown")
 		if type(lock) ~= "function" then return false end
 		local ok, on = pcall(lock)
@@ -3532,7 +3538,8 @@ lib.impl = (function()
 	-- controller: a secure A that uses an item or casts a spell.
 	--   opts (optional): keys = the padKeys list, wanted = padWanted, close = what B does.
 	-- Returns true once frame is wired (or will be, after a fight for a protected frame), false
-	-- standalone, without Daylight UI 2.8.1 or its Pad.Popup, for a frame already followed as a
+	-- standalone, without Daylight UI 2.8.1 or its Pad.Popup (a version that can't be read counts
+	-- as older), for a frame already followed as a
 	-- window (Host.Window / Guide's Pad.Follow: one frame is one or the other), with no padKeys, or
 	-- when Pad.Popup raised (reported): the caller's fallback (the mouse, its own row clicks)
 	-- applies. Wired once per frame. (Pad.Popup's later shape is unknown: a newer Daylight UI whose
@@ -3552,6 +3559,8 @@ lib.impl = (function()
 	-- asked in a fight waits for its end and then one frame more: Daylight UI re-announces its
 	-- windows in that same PLAYER_REGEN_ENABLED (takeBack, Pad.lua:1558-1590; its `fight` flag,
 	-- :84, is down only then), so the pane is handed the D-pad after them, not before.
+	-- Limit, as Daylight UI's own Pad.Popup frames (its takeBack relists none of `told`): a pane
+	-- still open when the fight ends gets the D-pad back only at its next opening.
 	S.popupUp = S.popupUp or setmetatable({}, { __mode = "k" })   -- frames PopupUp handed the D-pad
 	local function PadManager()
 		local IU, GM = rawget(_G, "InputUtil"), rawget(_G, "GamepadMode")
@@ -3613,10 +3622,13 @@ lib.impl = (function()
 		I.PopupHandBack()
 	end
 	-- A fight starts: every frame PopupUp handed the D-pad gives it back, as Daylight UI's handBack.
-	-- (Inside the restriction's own event it reports "not active", and PLAYER_REGEN_DISABLED comes
-	-- before the lockdown: Pad.lua:1522-1524. Already too late: kept, and PopupHidden covers it.)
+	-- Gated on the restriction alone, as Daylight UI's (Pad.lua:1516-1532 combatActive) and as the
+	-- game's own check on HandlePopupHide (SecureHelper.lua:26-28 IsSecureOrOutOfCombatRestriction:
+	-- the lockdown alone does not refuse it). Inside the restriction's own event it reports "not
+	-- active", and PLAYER_REGEN_DISABLED comes before the lockdown: Pad.lua:1522-1524. Already too
+	-- late (the restriction on): kept, and PopupHidden covers it.
 	function I.PopupHandBack()
-		if I.Fighting() then return end
+		if I.Restricted() then return end
 		local m = PadManager()
 		for frame in pairs(S.popupUp) do
 			Forget(frame)
@@ -3685,7 +3697,7 @@ lib.impl = (function()
 		if host.standalone or type(frame) ~= "table" or type(frame.HookScript) ~= "function" then return false end
 		if rawget(frame, "__gloweyPopup") then return true end
 		if rawget(frame, "__gloweyFollowed") or rawget(frame, "padPopup") then return false end
-		if not I.DuiAtLeast(POPUP_READ) then return false end
+		if not I.DuiAtLeast(POPUP_READ, true) then return false end
 		local popup = I.KitFn(I.Kit("Pad"), "Popup")
 		if not popup then return false end
 		opts = type(opts) == "table" and opts or {}
@@ -3816,8 +3828,8 @@ lib.impl = (function()
 	end
 
 	-- Its version from its .toc, as numbers ({ 2, 2, 5 }); false for a copy from source (no numbers),
-	-- which counts as the newest.
-	function I.DuiAtLeast(want)
+	-- which counts as the newest unless strict (then an unreadable version is not at least want).
+	function I.DuiAtLeast(want, strict)
 		if not Dui() then return false end
 		if S.duiVersion == nil then
 			local get = C_AddOns and C_AddOns.GetAddOnMetadata
@@ -3828,7 +3840,7 @@ lib.impl = (function()
 			S.duiVersion = #parts > 0 and parts or false
 		end
 		local have = S.duiVersion
-		if not have then return true end
+		if not have then return not strict end
 		for i = 1, #want do
 			local h = have[i] or 0
 			if h ~= want[i] then return h > want[i] end

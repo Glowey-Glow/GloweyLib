@@ -866,6 +866,31 @@ eq(H.PadPopup and H.PadPopup(pane, nil, { keys = { { key = "A" } } }), false, "s
     return s
 
 
+@case
+def Host_pad_popup_unknown_version():
+    # "Only from Daylight UI 2.8.1": a Daylight UI whose version can't be read (none in its .toc, or
+    # a copy from source) is not taken for 2.8.1 by PadPopup: false, the caller's fallback.
+    out = []
+    first = None
+    for label, setv in (("no version", "DUI_VERSION = nil\n"), ("a copy from source", 'DUI_VERSION = "@project-version@"\n')):
+        s = State()
+        s.run(FIGHT_SETUP + POPUP_DUI + GAMEPAD_SETUP + setv)
+        s.load("Host.lua")
+        s.run(r"""
+local H = NS_TestAddon.Host
+local pane = CreateFrame("Frame", nil, UIParent)
+eq(H.PadPopup(pane, nil, { keys = { { key = "A" } } }), false, "%s: false")
+eq(#POPUPS, 0, "%s: no popup")
+eq(#PAD_SHOWN, 0, "%s: no hand-over")
+""" % (label, label, label))
+        if first is None:
+            first = s
+        else:
+            out += s.fails()
+    first.fails_extra = out
+    return first
+
+
 GAMEPAD_SETUP = r"""
 PAD_ON = true
 PAD_SHOWN, PAD_HIDDEN = {}, {}
@@ -949,9 +974,11 @@ local function idx(f) for i, x in ipairs(LISTED) do if x == f then return i end 
 function IsListed(f) return idx(f) > 0 end
 InputUtil = { IsGamepadUIEnabled = function() return PAD_ON end }
 local m = { shownFrames = LISTED }
-function m:HandlePopupShown(f) PAD_SHOWN[#PAD_SHOWN + 1] = f if idx(f) == 0 then LISTED[#LISTED + 1] = f end end
-function m:FrameHidden(f) local i = idx(f) if i > 0 then table.remove(LISTED, i) end end
-function m:HandlePopupHide(f) PAD_HIDDEN[#PAD_HIDDEN + 1] = f self:FrameHidden(f) end
+-- (SecureHelper.lua:26-28: the game refuses these from addon code while the combat restriction is
+-- on; the lockdown alone does not.)
+function m:HandlePopupShown(f) if RESTRICT then return end PAD_SHOWN[#PAD_SHOWN + 1] = f if idx(f) == 0 then LISTED[#LISTED + 1] = f end end
+function m:FrameHidden(f) if RESTRICT then return end local i = idx(f) if i > 0 then table.remove(LISTED, i) end end
+function m:HandlePopupHide(f) if RESTRICT then return end PAD_HIDDEN[#PAD_HIDDEN + 1] = f self:FrameHidden(f) end
 GamepadMode = { FrameControlsManager = m }
 local told, duiFight = {}, false
 DaylightUI.Pad.Popup = function(frame, close)
@@ -1031,26 +1058,26 @@ eq(IsListed(b), true, "B: the restriction going off is not a fight's start")
 Fire("ADDON_RESTRICTION_STATE_CHANGED", 0, 1)
 eq(IsListed(b), false, "B: the restriction coming on gives it back")
 b:Hide()
--- C: the fight's start came too late to give it back (the lockdown first), and it hides in the fight.
+-- C: the fight's start came too late to give it back (the restriction already on), and it hides in the fight.
 local c = CreateFrame("Frame", nil, UIParent)
 H.PadPopup(c, nil, { keys = keys })
-FIGHT = true
+FIGHT, RESTRICT = true, true
 Fire("PLAYER_REGEN_DISABLED")
-eq(IsListed(c), true, "C: in the lockdown nothing can be given back")
+eq(IsListed(c), true, "C: under the restriction nothing can be given back")
 c:Hide()
 eq(IsListed(c), true, "C: hidden in the fight: still listed")
-FIGHT = false
+FIGHT, RESTRICT = false, false
 Fire("PLAYER_REGEN_ENABLED")
 eq(IsListed(c), false, "C: after the fight the hidden pane is given back")
 eq(#LISTED, 0, "C: nothing hidden left listed")
 -- D: as C, but shown again before the fight ends: it stays listed and gives it back as it hides.
 local d = CreateFrame("Frame", nil, UIParent)
 H.PadPopup(d, nil, { keys = keys })
-FIGHT = true
+FIGHT, RESTRICT = true, true
 Fire("PLAYER_REGEN_DISABLED")
 d:Hide()
 d:Show()
-FIGHT = false
+FIGHT, RESTRICT = false, false
 Fire("PLAYER_REGEN_ENABLED")
 eq(IsListed(d), true, "D: up again after the fight: still the pane's")
 d:Hide()
@@ -1074,6 +1101,21 @@ local hidden = #PAD_HIDDEN
 e:Hide()
 eq(#PAD_HIDDEN, hidden, "F: after the controller UI changed: nothing of ours to give back")
 eq(Registered("PLAYER_REGEN_DISABLED"), baseD, "F: nothing left to hear")
+-- G: the lockdown already on, and PLAYER_REGEN_DISABLED's hand-back missed (it never came), when
+-- the restriction's own event comes (it reads "not active" there): given back, as Daylight UI's
+-- handBack (gated on the restriction alone, Pad.lua:1532) and as the game allows (SecureHelper.lua:26-28).
+local g = CreateFrame("Frame", nil, UIParent)
+H.PadPopup(g, nil, { keys = keys })
+eq(IsListed(g), true, "G: handed over")
+FIGHT = true
+Fire("ADDON_RESTRICTION_STATE_CHANGED", 0, 1)
+eq(IsListed(g), false, "G: lockdown on, the restriction's event: given back")
+eq(#LISTED, 0, "G: the D-pad is the character's for the fight")
+g:Hide()
+FIGHT = false
+Fire("PLAYER_REGEN_ENABLED")
+RunTimers(0)
+eq(IsListed(g), false, "G: closed in the fight: nothing left listed after it")
 """)
     return s
 
