@@ -1201,7 +1201,14 @@ lib.impl = (function()
 		local Hv = Handover()
 		local reload = main.reload == true and Hv ~= nil and type(Hv.Reload) == "function"
 		note.reloadMain = reload
-		if Hv and type(Hv.Reload) == "function" then pcall(Hv.Reload, note.main, reload and main[2] or nil) end
+		-- (The key took the click from the button, so its OnClick, which hides the note, never runs:
+		-- when fn says false, no reload, the note closes here, as on the button's own click.)
+		local before = reload and function()
+			local done = main[2]()
+			if done == false then note:Hide() end
+			return done
+		end or nil
+		if Hv and type(Hv.Reload) == "function" then pcall(Hv.Reload, note.main, before) end
 		note.main:SetScript("OnClick", function()
 			note:Hide()
 			local done = main[2]()

@@ -1145,6 +1145,54 @@ eq(H.PadPopup(pane, nil, { keys = { { key = "A" } } }), true, "a working Pad.Pop
 
 
 @case
+def Host_pad_popup_late_raise_tells_failed():
+    # F2: a protected frame asked in a fight gets true at once and is wired after it. If
+    # Pad.Popup raises then, the caller already took true: opts.failed(frame) tells it, so its
+    # mouse-only fallback runs; the frame is left as it was (no keys of ours, unwired).
+    s = State()
+    s.run(FIGHT_SETUP + POPUP_DUI + GAMEPAD_SETUP)
+    s.load("Host.lua")
+    s.run(r"""
+local H = NS_TestAddon.Host
+local errs = 0
+geterrorhandler = function() return function() errs = errs + 1 end end
+-- (Pad.Popup as read when the call is made; BREAK makes it raise.)
+BREAK = false
+DaylightUI.Pad.Popup = function(frame) if BREAK then error("popup broke") end frame.padPopup = true end
+local prot = CreateFrame("Frame", nil, UIParent)
+rawset(prot, "IsProtected", function() return true, false end)
+local told = {}
+FIGHT = true
+eq(H.PadPopup(prot, nil, { keys = { { key = "A" } }, failed = function(f) told[#told + 1] = f end }), true, "in a fight: will be wired")
+eq(#told, 0, "nothing told yet")
+BREAK = true
+FIGHT = false
+Fire("PLAYER_REGEN_ENABLED")
+eq(#told, 1, "after the fight, Pad.Popup raised: failed() told the caller")
+eq(told[1], prot, "with the frame")
+eq(errs, 1, "the raise reported once")
+eq(rawget(prot, "__gloweyPopup"), nil, "left unwired")
+eq(rawget(prot, "padKeys"), nil, "its keys taken off again")
+-- A call that fails at once says false itself: failed() is for the late answer only.
+local now = CreateFrame("Frame", nil, UIParent)
+eq(H.PadPopup(now, nil, { keys = { { key = "A" } }, failed = function(f) told[#told + 1] = f end }), false, "raised now: false")
+eq(#told, 1, "and failed() not run for it")
+eq(errs, 2, "that raise reported too")
+-- Wired fine after a fight: failed() never runs.
+BREAK = false
+local p2 = CreateFrame("Frame", nil, UIParent)
+rawset(p2, "IsProtected", function() return true, false end)
+FIGHT = true
+H.PadPopup(p2, nil, { keys = { { key = "A" } }, failed = function(f) told[#told + 1] = f end })
+FIGHT = false
+Fire("PLAYER_REGEN_ENABLED")
+eq(#told, 1, "a working wiring tells nothing")
+eq(rawget(p2, "padPopup"), true, "and is wired")
+""")
+    return s
+
+
+@case
 def Guide_pad_waits_out_a_fight():
     s = State()
     s.run(FIGHT_SETUP + PAD_KIT)
@@ -2726,6 +2774,71 @@ note.main:GetScript("OnClick")(note.main)
 eq(plain, 1, "its fn ran")
 eq(RELOADS, 1, "no reload")
 eq(typed, 1, "no /reload line")
+""")
+    return s
+
+
+@case
+def Guide_note_reload_fn_false_closes():
+    # T1-O3: main's fn says false (no reload, Recipes' Retire TurnOff without a profile): the key
+    # took the click from the button, so the button's own OnClick (which hides the note) never
+    # runs. The note must close as on the button's own click, and a second click can't run fn again.
+    s = State()
+    s.load("Handover.lua")
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(TOUR_SETUP + r"""
+local ns = NS_TestAddon
+function Note()
+	local function find(f, seen)
+		if type(f) ~= "table" or seen[f] then return nil end
+		seen[f] = true
+		if rawget(f, "main") and rawget(f, "other") and rawget(f, "body") then return f end
+		for _, k in ipairs(f.__kids or {}) do local c = find(k, seen) if c then return c end end
+		return nil
+	end
+	return find(UIParent, {})
+end
+local ran, typed = 0, 0
+local say = true
+-- The mouse.
+eq(ns.Guide.Note("Reload Interface", "Body.", { "Reload", function() ran = ran + 1 if not say then return false end end,
+	reload = true, typed = function() typed = typed + 1 end }, { "Not Now", function() end }), true, "the note shows")
+say = false
+local note = Note()
+if not note then ok(false, "no note") return end
+rawset(note.main, "IsMouseOver", function() return true end)
+local enter = note.main:GetScript("OnEnter")
+if enter then enter(note.main) end
+eq(ns.Handover.ReloadOver(note.main), true, "the key over Reload")
+GloweyReloadKey:Click("LeftButton")
+eq(ran, 1, "mouse: fn ran")
+eq(RELOADS, 0, "mouse: fn said false, no reload")
+eq(note:IsShown(), false, "mouse: the note closed")
+eq(ns.Handover.ReloadOver(note.main), false, "mouse: the key put away")
+eq(typed, 0, "mouse: no /reload line")
+-- A controller's A on the same note.
+ns.Guide.Note("Reload Interface", "Body.", { "Reload", function() ran = ran + 1 return false end, reload = true },
+	{ "Not Now", function() end })
+eq(note:IsShown(), true, "shown again")
+local a
+for _, e in ipairs(note.padKeys or {}) do if e.key == "A" then a = e end end
+local attrs = a and a.secure(note.main)
+ok(type(attrs) == "table", "A: secure attributes")
+if type(attrs) == "table" then
+	local twin = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
+	for k, v in pairs(attrs) do twin:SetAttribute(k, v) end
+	twin:Click("LeftButton")
+end
+eq(ran, 2, "A: fn ran")
+eq(RELOADS, 0, "A: no reload")
+eq(note:IsShown(), false, "A: the note closed")
+-- fn says yes: reloads (the note's state then doesn't matter: the interface goes).
+ns.Guide.Note("Reload Interface", "Body.", { "Reload", function() ran = ran + 1 end, reload = true }, nil)
+if enter then enter(note.main) end
+GloweyReloadKey:Click("LeftButton")
+eq(RELOADS, 1, "fn not false: reloads")
+eq(#BLOCKED, 0, "never the blocked-action error")
 """)
     return s
 

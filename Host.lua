@@ -3536,8 +3536,10 @@ lib.impl = (function()
 	-- secure(stop) -> attributes, run(stop) }) are bound while it has the D-pad, but only while
 	-- frame.padWanted() says so (nil: always). For what addon code can't do itself from a
 	-- controller: a secure A that uses an item or casts a spell.
-	--   opts (optional): keys = the padKeys list, wanted = padWanted, close = what B does.
-	-- Returns true once frame is wired (or will be, after a fight for a protected frame), false
+	--   opts (optional): keys = the padKeys list, wanted = padWanted, close = what B does,
+	--   failed(frame) = the caller's fallback for a wiring put off past a fight that then fails.
+	-- Returns true once frame is wired (or will be, after a fight for a protected frame: should
+	-- Pad.Popup raise then, that true was early and opts.failed(frame) runs instead), false
 	-- standalone, without Daylight UI 2.8.1 or its Pad.Popup (a version that can't be read counts
 	-- as older), for a frame already followed as a
 	-- window (Host.Window / Guide's Pad.Follow: one frame is one or the other), with no padKeys, or
@@ -3701,16 +3703,25 @@ lib.impl = (function()
 		local popup = I.KitFn(I.Kit("Pad"), "Popup")
 		if not popup then return false end
 		opts = type(opts) == "table" and opts or {}
+		local keys0, wanted0 = rawget(frame, "padKeys"), rawget(frame, "padWanted")
 		if type(opts.keys) == "table" then frame.padKeys = opts.keys end
 		if type(opts.wanted) == "function" then frame.padWanted = opts.wanted end
 		if type(close) ~= "function" then close = opts.close end
 		if type(frame.padKeys) ~= "table" then return false end
+		local failed = type(opts.failed) == "function" and opts.failed or nil
 		frame.__gloweyPopup = true
+		-- late: wired after a fight, the caller long since told true: a raise then is told through
+		-- opts.failed(frame) (its fallback). Either way the frame is left as it was before the call.
 		local function wire(late)
 			local ok, err = pcall(popup, frame, type(close) == "function" and close or nil)
 			if not ok then
 				frame.__gloweyPopup = nil
+				frame.padKeys, frame.padWanted = keys0, wanted0
 				if geterrorhandler then geterrorhandler()(err) end
+				if late and failed then
+					local okF, errF = pcall(failed, frame)
+					if not okF and geterrorhandler then geterrorhandler()(errF) end
+				end
 				return false
 			end
 			I.PopupUp(frame, late)
