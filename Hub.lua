@@ -13,6 +13,8 @@
 -- (Clash.lua's HubItem) while a plugin carrying Clash.lua is loaded.
 -- MINOR 4: a description with a keyword in gold is searched without its color codes too
 -- (I.PlainSearch, run as each plugin joins).
+-- MINOR 5: Daylight UI 3.0's Home search (Options.Search) and its hits (OptionsPanel.OpenResult) list
+-- and open the folded pages too: each wrapped (me.Wrap) to count as a search for that one call.
 --
 -- With Daylight UI loaded and two or more of these plugins joined (loaded with pages), their sections
 -- on the options window's rail fold into one: "Glowey's". Its page list has a row for each
@@ -36,7 +38,7 @@
 -- luacheck: read globals GetNumAddOns GetAddOnMetadata
 
 local ADDON, ns = ...
-local MINOR = 4
+local MINOR = 5
 
 local lib = _G.GloweyHub
 if type(lib) ~= "table" then
@@ -141,7 +143,45 @@ lib.impl = (function()
 			pcall(function() if P.IsShown() then P.Refresh() end end)
 		end
 	end
+	-- MINOR 5: Daylight UI 3.0's Home page searches with Options.Search directly (DaylightUI
+	-- Options/Home.lua:773) and opens a hit with OptionsPanel.OpenResult (Home.lua:702 ->
+	-- Panel.lua:1295 Panel.Show -> Options.GetPage), never through OptionsPanel.Search: both walk only
+	-- shown pages (Options/Registry.lua:185-221). Each is wrapped (me.Wrap) to count as a search for
+	-- that one call. A search box cleared inside the call (Panel.Search "") is left cleared.
+	local function During(call, ...)
+		local was = S.searching
+		S.searching = true
+		local r = { n = 0 }
+		local function keep(ok, ...)
+			r.n = select("#", ...)
+			for i = 1, r.n do r[i] = select(i, ...) end
+			return ok
+		end
+		local ok = keep(pcall(call, ...))
+		if S.searching == true then S.searching = was end
+		if not ok then error(r[1], 0) end
+		return unpack(r, 1, r.n)
+	end
+	local function WatchHome()
+		if S.watchingHome then return end
+		local D = _G.DaylightUI
+		local O = type(D) == "table" and rawget(D, "Options")
+		local P = type(D) == "table" and rawget(D, "OptionsPanel")
+		local API = type(D) == "table" and rawget(D, "API")
+		if type(O) ~= "table" or type(O.Search) ~= "function" or type(P) ~= "table"
+			or type(P.OpenResult) ~= "function" or type(API) ~= "table" or type(API.For) ~= "function" then
+			return
+		end
+		local okMe, me = pcall(API.For, I.SECTION_PLUGIN)
+		local wrap = okMe and type(me) == "table" and me.Wrap
+		if type(wrap) ~= "function" then return end
+		local okS, hS = pcall(wrap, O, "Search", function(search, ...) return During(search, ...) end)
+		local okO, hO = pcall(wrap, P, "OpenResult", function(open, ...) return During(open, ...) end)
+		if (okS and hS) or (okO and hO) then S.watchingHome = true end
+	end
+
 	local function WatchSearch()
+		WatchHome()
 		if S.watching then return end
 		local D = _G.DaylightUI
 		local P = type(D) == "table" and rawget(D, "OptionsPanel")

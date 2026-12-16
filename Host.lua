@@ -49,6 +49,8 @@
 -- takes the controller as Daylight UI's Pad.Popup does, with keys of its own (a secure A on a row
 -- that casts or uses an item), from Daylight UI 2.8.1 (the version that call was read in) on; a
 -- newer one is let through, its call checked and pcall'd, and its raise lands on the fallback.
+-- MINOR 19, FoldTab / FoldFit / FoldLit / FoldSeam: a docked panel's fold tab drawn as Daylight UI
+-- draws its own (thin border, its chevron), tucked under the edge it hangs from by that edge's border.
 -- With Daylight UI they use its public API first,
 -- and a few of its inside parts (Motion, Sound, Pad, Win.Feel / Win.Room) only after a type check,
 -- a version check (I.DuiAtLeast) and a pcall, with a fallback of the game's own.
@@ -69,7 +71,7 @@
 -- luacheck: read globals IsMouseButtonDown
 
 local ADDON, ns = ...
-local MINOR = 18
+local MINOR = 19
 
 local lib = _G.GloweyHost
 if type(lib) ~= "table" then
@@ -4079,6 +4081,161 @@ lib.impl = (function()
 		if type(thumb) ~= "table" then return nil end
 		return I.Grip(thumb, along, ctl, x)
 	end
+
+	-- ---------------------------------------------------------------------------------------------
+	-- A fold tab (MINOR 19): the small tab on a docked panel's edge that folds it away and brings it
+	-- back, drawn as Daylight UI draws its own (the damage meter's, on the info panel's edge, read in
+	-- 3.0: DaylightUI_InfoPanel/Panel.lua:157-170 built, :905-920 sized and turned, :1000-1016
+	-- placed): a thin border (half the look's border, at least 3 px, never more than the look's), its
+	-- chevron (API.Media "ui-chevron.png") in a quiet gray and in the accent under the mouse; tucked
+	-- under the border of the frame it hangs from by that border's whole width, and as much wider, so
+	-- the part that shows is FOLD_W whatever the border. The look's full border (8 px by default,
+	-- DaylightUI/DB.lua:81) on a 14-wide tab left it all rim (owner, 2026-12-15).
+	-- Without Daylight UI: the standalone shell (1 px) and three short bars in whole screen pixels.
+	--   Host.FoldTab(parent, name)          the tab: a Button (the caller sets OnClick, OnEnter, OnLeave)
+	--   Host.FoldFit(tab, edge, side, open) -> tuck: fitted to the frame it hangs from (edge) on that
+	--                                       side ("right": the tab stands right of edge); the chevron
+	--                                       toward edge while open (it folds in), away while folded;
+	--                                       its level under edge's. The caller anchors it tuck into edge.
+	--                                       edge may be the border's width itself (a number): the
+	--                                       caller then keeps the tab's level.
+	--   Host.FoldLit(tab, on)               under the mouse (or a controller) or not
+	--   Host.FoldSeam(frame)                frame's border width in its own units (0: none)
+	-- ---------------------------------------------------------------------------------------------
+	I.FOLD_W, I.FOLD_H, I.FOLD_ICON, I.FOLD_DROP = 14, 34, 12, 14
+	local FOLD_GRAY = { 0.55, 0.55, 0.58 }   -- Daylight UI's own tab's chevron (Panel.lua:22)
+	local function FoldBorder(px)
+		if type(px) ~= "number" then return 3 end
+		return math.min(px, math.max(3, math.floor(px * 0.5 + 0.5)))
+	end
+	I.FoldBorder = FoldBorder
+
+	-- One screen pixel in frame's own units: 768 / the screen's height over its effective scale
+	-- (Blizzard_SharedXML/PixelUtil.lua:3-6; Daylight UI measures the same, Pixel.lua:47-54).
+	function I.PixelOf(frame)
+		local size, h = rawget(_G, "GetPhysicalScreenSize"), 1080
+		if type(size) == "function" then
+			local _, ph = size()
+			if type(ph) == "number" and ph > 0 then h = ph end
+		end
+		local es = type(frame) == "table" and frame.GetEffectiveScale and frame:GetEffectiveScale()
+		local secret = rawget(_G, "issecretvalue")
+		if type(es) ~= "number" or (secret and secret(es)) or es <= 0 then es = 1 end
+		return 768 / h / es
+	end
+
+	-- A frame's border width in its own units: Daylight UI's shell (Style.GetShell / Style.BorderPx,
+	-- inside parts read guarded, as Dock.Seam and Daylight UI's threat meter ask its meter:
+	-- ThreatMeter.lua:420, 459), in screen pixels; else this file's own shell, its edge drawn
+	-- PixelUtil.SetHeight(px) (A.Skin: Px), so px units to the nearest whole pixel; else 0.
+	function I.FoldSeam(frame)
+		if type(frame) ~= "table" or type(frame.GetEffectiveScale) ~= "function" then return 0 end
+		local u = I.PixelOf(frame)
+		local Style = I.Kit("Style")
+		local getShell, borderPx = KitFn(Style, "GetShell"), KitFn(Style, "BorderPx")
+		if getShell then
+			local ok, shell = pcall(getShell, frame)
+			if ok and type(shell) == "table" then
+				if type(shell.opts) == "table" and shell.opts.noBorder == true then return 0 end
+				local got, px = false, nil
+				if borderPx then got, px = pcall(borderPx, frame) end
+				if got and type(px) == "number" and px > 0 then return px * u end
+				return 0
+			end
+		end
+		local s = frame.__gloweySkin
+		if type(s) == "table" and not s.hidden and s.paintedLook == "glowey" then
+			local o = s.opts or {}
+			if o.noBorder then return 0 end
+			local px = type(o.borderPx) == "number" and o.borderPx or 1
+			return math.max(1, math.floor(px / u + 0.5)) * u
+		end
+		return 0
+	end
+
+	function I.FoldPaint(t)
+		local f = t.__fold
+		if not f then return end
+		local r, g, b = FOLD_GRAY[1], FOLD_GRAY[2], FOLD_GRAY[3]
+		if f.lit then r, g, b = I.RoleColor("pop") end
+		if t.icon then
+			t.icon:SetVertexColor(r, g, b, 1)
+		else
+			for _, bar in ipairs(t.bars) do bar:SetColorTexture(r, g, b, 1) end
+		end
+	end
+
+	function I.FoldTab(parent, name)
+		local t = CreateFrame("Button", name, parent or UIParent)
+		t:SetSize(I.FOLD_W, I.FOLD_H)
+		t.__fold = { seam = 0, side = "right", open = true }
+		-- (H.Skin: dressed again after a look change, the border still the thin one.)
+		H.Skin(nil, t, { borderPx = FoldBorder })
+		local path
+		local api = I.Api()
+		if api ~= lib.API and type(api.Media) == "function" then
+			local ok, p = pcall(api.Media, "ui-chevron.png")
+			if ok and type(p) == "string" then path = p end
+		end
+		if path then
+			t.icon = t:CreateTexture(nil, "OVERLAY")
+			t.icon:SetTexture(path)
+			t.icon:SetSize(I.FOLD_ICON, I.FOLD_ICON)
+			t.icon:SetPoint("CENTER", t, "CENTER", 0, 0)
+		else
+			t.bars = {}
+			for i = 1, 3 do t.bars[i] = t:CreateTexture(nil, "OVERLAY") end
+		end
+		I.FoldFit(t, nil, "right", true)
+		return t
+	end
+
+	function I.FoldFit(t, edge, side, open)
+		local f = type(t) == "table" and t.__fold
+		if not f then return 0 end
+		side = side == "left" and "left" or "right"
+		local seam = type(edge) == "number" and math.max(0, edge) or (edge and I.FoldSeam(edge)) or 0
+		f.seam, f.side, f.open = seam, side, open ~= false
+		if type(edge) == "table" and type(edge.GetFrameLevel) == "function" then
+			-- (Under the edge it tucks into, as Daylight UI's: Panel.lua:162.)
+			t:SetFrameStrata(edge:GetFrameStrata())
+			t:SetFrameLevel(math.max(0, edge:GetFrameLevel() - 1))
+		end
+		local width = I.FOLD_W + seam
+		t:SetSize(width, I.FOLD_H)
+		-- (The middle of the part that shows: past the tucked strip.)
+		local mid = side == "right" and (seam + I.FOLD_W / 2) or (I.FOLD_W / 2)
+		if t.icon then
+			t.icon:ClearAllPoints()
+			t.icon:SetPoint("CENTER", t, "CENTER", mid - width / 2, 0)
+			-- (Drawn pointing down; a quarter turn counterclockwise points it right.)
+			local right = (side == "right") ~= f.open
+			t.icon:SetRotation(right and math.pi / 2 or -math.pi / 2)
+		else
+			-- (Each bar and gap a whole number of screen pixels, from the tab's top-left corner.)
+			local u = I.PixelOf(t)
+			local function snap(v, least) return math.max(least or 0, math.floor(v / u + 0.5)) * u end
+			local w, h, gap = snap(6, 1), snap(1.5, 1), snap(2.5, 1)
+			local top = snap((I.FOLD_H - (3 * h + 2 * gap)) / 2)
+			local left = snap(mid - w / 2)
+			for i, bar in ipairs(t.bars) do
+				bar:ClearAllPoints()
+				bar:SetSize(w, h)
+				bar:SetPoint("TOPLEFT", t, "TOPLEFT", left, -(top + (i - 1) * (h + gap)))
+			end
+		end
+		I.FoldPaint(t)
+		return seam
+	end
+
+	function H.FoldTab(_, parent, name) return I.FoldTab(parent, name) end
+	function H.FoldFit(_, t, edge, side, open) return I.FoldFit(t, edge, side, open) end
+	function H.FoldLit(_, t, on)
+		if type(t) ~= "table" or not t.__fold then return end
+		t.__fold.lit = on and true or nil
+		I.FoldPaint(t)
+	end
+	function H.FoldSeam(_, frame) return I.FoldSeam(frame) end
 	function H.Atlas(host, tex, atlas, useSize)
 		if not host.standalone or type(tex) ~= "table" then return false end
 		return I.Atlas(tex, atlas, useSize)

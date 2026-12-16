@@ -1359,6 +1359,57 @@ eq(#seen, 4, "both errors of the late raise reported")
 
 
 @case
+def Host_fold_tab_standalone():
+    # MINOR 19, Host.FoldTab without Daylight UI (owner, 2026-12-15: "the anchor nub looks bad"): the
+    # standalone shell (1 unit), three bars each a whole number of screen pixels (a 1.15 UI scale on a
+    # 1440 high screen: one pixel is 768 / 1440 / 1.15 units), stacked evenly in the middle of the part
+    # that shows, the tab tucked under the edge's 1 px border and as much wider; gray, the accent lit.
+    s = State()
+    s.run("REAL_GEOMETRY = true\nGetPhysicalScreenSize = function() return 2560, 1440 end\n")
+    s.load("Host.lua")
+    s.run(r"""
+local H = NS_TestAddon.Host
+eq(NS_TestAddon.standalone, true, "standalone")
+UIParent:SetScale(1.15)
+local edge = CreateFrame("Frame", nil, UIParent)
+edge:SetSize(300, 400)
+edge:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 100, -100)
+H.Skin(edge, { window = true })
+local t = H.FoldTab and H.FoldTab(edge)
+ok(t ~= nil, "a fold tab")
+if not t then return end
+eq(t.icon, nil, "no Daylight UI chevron without Daylight UI")
+ok(type(t.bars) == "table" and #t.bars == 3, "three bars")
+local u = 768 / 1440 / 1.15
+local seam = H.FoldSeam(edge)
+-- (The standalone shell's edge is PixelUtil.SetHeight(edge, 1): one unit, to the nearest whole pixels.)
+ok(math.abs(seam - math.floor(1 / u + 0.5) * u) < 1e-6, "the edge's border (1 unit in whole pixels), in its units: " .. tostring(seam))
+local tuck = H.FoldFit(t, edge, "right", true)
+eq(tuck, seam, "tucked by that border")
+ok(math.abs(t:GetWidth() - (14 + seam)) < 1e-6 and t:GetHeight() == 34, "14 + the border wide, 34 tall")
+local function whole(v) local n = v / u return math.abs(n - math.floor(n + 0.5)) < 1e-6 end
+local tops = {}
+for i, bar in ipairs(t.bars) do
+	ok(whole(bar:GetWidth()) and whole(bar:GetHeight()), "bar " .. i .. ": whole pixels")
+	local p = bar.__points and bar.__points[1]
+	ok(p and p[1] == "TOPLEFT" and p[2] == t and whole(p[4]) and whole(-p[5]), "bar " .. i .. ": at whole pixels from the tab's corner")
+	tops[i] = p and -p[5]
+end
+local h = t.bars[1]:GetHeight()
+ok(tops[2] and math.abs((tops[2] - tops[1]) - (tops[3] - tops[2])) < 1e-6, "evenly spaced")
+local mid = (tops[1] + tops[3] + h) / 2
+ok(math.abs(mid - 17) <= u, "in the middle of the tab's height")
+local left = t.bars[1].__points[1][4]
+ok(math.abs(left + t.bars[1]:GetWidth() / 2 - (seam + 7)) <= u, "in the middle of the part that shows")
+-- Lit: the accent; unlit: gray again.
+H.FoldLit(t, true)
+H.FoldLit(t, false)
+ok(t.__fold and not t.__fold.lit, "unlit")
+""")
+    return s
+
+
+@case
 def Host_popup_then_window_one_or_other():
     # ADV-1: a frame PadPopup wired, then passed to Host.Window or Guide's Pad.Follow, is not also
     # followed as a window (Daylight UI's Pad.Follow / Motion.Window): one or the other.
@@ -3483,6 +3534,84 @@ for loc, t in pairs(GloweyUpdate.impl.TEXT) do
 		end
 	end
 end
+""")
+    return s
+
+
+@case
+def Update_two_players_off_by_default():
+    # MINOR 4's switch: in the plugin's Updates group, off until turned on; off, one player's
+    # message is enough, as before; dimmed while the main switch is off.
+    s = update_state()
+    s.run(r"""
+local S = GloweyUpdate.state
+local g = NS_PluginA.UpdateGroup()
+eq(#g.items, 2, "the Updates group holds the new switch")
+local two = g.items[2] or {}
+eq(two.type, "toggle", "a toggle")
+eq(two.label, "Wait for Two Players", "its label")
+eq(two.get and two.get(), false, "off by default")
+eq(two.disabled and two.disabled(), false, "usable while updates are on")
+Fire("CHAT_MSG_ADDON", S.addons.PluginA.prefix, "V\t1.2.0", "GUILD", "Ann")
+RunTimers(GloweyUpdate.impl.WAIT + 1)
+eq(#PRINTS, 1, "off: one player is enough")
+two.set(true)
+eq(PluginADB and PluginADB.updateTwo, true, "turned on: saved in the plugin's own saved variables")
+eq(two.get(), true, "reads back on")
+two.set(false)
+eq(PluginADB.updateTwo, nil, "turned off: nothing left saved")
+g.items[1].set(false)
+eq(two.disabled(), true, "dimmed while updates are off")
+""")
+    return s
+
+
+@case
+def Update_two_players_on():
+    # On: told only once two different players reach a version, and only the version both reach;
+    # the same name with or without "-Realm" is one player.
+    s = update_state()
+    s.run(r"""
+local S = GloweyUpdate.state
+local pa = S.addons.PluginA.prefix
+PluginADB = { updateTwo = true }
+Fire("CHAT_MSG_ADDON", pa, "V\t9.9.9", "GUILD", "Ann")
+Fire("CHAT_MSG_ADDON", pa, "V\t1.2.0", "GUILD", "Ann-")
+Fire("CHAT_MSG_ADDON", pa, "V\t1.3.0", "PARTY", "Ann-SomeRealm")
+RunTimers(GloweyUpdate.impl.WAIT + 1)
+eq(#PRINTS, 0, "one player alone, however often: nothing said")
+Fire("CHAT_MSG_ADDON", pa, "V\t1.2.0", "GUILD", "Bob")
+RunTimers(GloweyUpdate.impl.WAIT + 1)
+eq(#PRINTS, 1, "a second player: told")
+local plain = (PRINTS[1] or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+eq(plain, "Newer version: Glowey's Alpha 1.2.0 (you have 1.0.0). Update in CurseForge or WowUp.",
+	"the version both reach, never the single 9.9.9")
+Fire("CHAT_MSG_ADDON", S.addons.PluginB.prefix, "V\t2.5.0", "GUILD", nil)
+RunTimers(GloweyUpdate.impl.WAIT + 1)
+eq(#PRINTS, 2, "a plugin with the switch off: told from one message, sender or not")
+""")
+    return s
+
+
+@case
+def Update_two_players_after_older_copy():
+    # An older copy (v1.4.0, MINOR 3) made the shared frame, its script dropping the sender: the
+    # newer copy loading after gives the frame its own script, so senders are counted.
+    old = C.git("GloweyLib", "show", "v1.4.0:Update.lua")
+    s = State()
+    s.run(UPDATE_SETUP)
+    s.load("Update.lua", "PluginA", src=old)
+    s.load("Update.lua", "PluginB")
+    s.run(r"""
+local S = GloweyUpdate.state
+local pa = S.addons.PluginA.prefix
+PluginADB = { updateTwo = true }
+Fire("CHAT_MSG_ADDON", pa, "V\t1.2.0", "GUILD", "Ann")
+RunTimers(GloweyUpdate.impl.WAIT + 1)
+eq(#PRINTS, 0, "one player through the older copy's frame: nothing said")
+Fire("CHAT_MSG_ADDON", pa, "V\t1.2.0", "GUILD", "Bob")
+RunTimers(GloweyUpdate.impl.WAIT + 1)
+eq(#PRINTS, 1, "a second player through the older copy's frame (the sender reaches the newest code): told")
 """)
     return s
 

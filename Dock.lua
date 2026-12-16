@@ -47,7 +47,16 @@
 --   and the owners' own calls (Dock.Run).
 -- Nothing is placed again unless the answer changed.
 --
--- Shared (MINOR 3: a neighbor's want() and live(), Dock.NeighborSnapped; MINOR 2: Daylight UI's
+-- A panel docked to ANOTHER window we don't place (Glowey's Recipes' Docked Pane on Daylight UI's
+-- profession window, through me.AttachCraftPane, or on DaylightMogul's) is outside every window
+-- room: Daylight UI's room measures its profession window without its panes (Room.lua:28-38
+-- home(): the frame's width and a Win.Side panel's sideW only; Craft.PanesWidth, Craft/Window.lua:
+-- 876, is read nowhere), so it lays the Auction House (or any window) flush beside the profession
+-- window, under the pane. Such a panel asks Dock.Covered(rect, mine) whether it would cover a window
+-- (every obstacle above, every host on screen and what is docked to it) and folds to its tab while it
+-- would, as a side pane does; Dock.Watch(fn) runs fn after each look (MINOR 4).
+--
+-- Shared (MINOR 4: Dock.Covered, Dock.Watch; MINOR 3: a neighbor's want() and live(), Dock.NeighborSnapped; MINOR 2: Daylight UI's
 -- fixed frames and, with it too, the game's panels as obstacles; MINOR 1: first):
 -- one global, _G.GloweyDock; the copy with the highest MINOR provides the code
 -- (lib.impl), called at the time of each call. State is in lib.state.
@@ -55,7 +64,7 @@
 -- luacheck: read globals CreateFrame UIParent C_Timer
 
 local ADDON, ns = ...
-local MINOR = 3
+local MINOR = 4
 
 local lib = _G.GloweyDock
 if type(lib) ~= "table" then
@@ -380,6 +389,67 @@ lib.impl = (function()
 		return out
 	end
 
+	-- MINOR 4: whether `rect` (UIParent units) would cover a window: Daylight UI's windows and fixed
+	-- frames on screen, the game's panels, every host on screen with its panes, tabs, extras and
+	-- neighbors. `mine`: frames left out ([frame] = true: the asker's own, the window it hangs on).
+	-- -> true, and the rect it hits first.
+	function D.Covered(rect, mine)
+		if type(rect) ~= "table" then return false end
+		mine = type(mine) == "table" and mine or {}
+		local function hit(f, fixed)
+			if type(f) ~= "table" or mine[f] then return nil end
+			local r
+			if fixed then r = FixedRect(f) elseif Visible(f) then r = D.RectOf(f) end
+			if r and D.Hits(rect, r) then return r end
+			return nil
+		end
+		for f in pairs(S.duiWindows) do
+			local r = hit(f)
+			if r then return true, r end
+		end
+		local d = Dui()
+		local get = d and d.API.GetFrame
+		if type(get) == "function" then
+			for _, name in ipairs(D.FIXED) do
+				local ok, f = pcall(get, name)
+				local r = ok and hit(f, true)
+				if r then return true, r end
+			end
+		end
+		local panel = rawget(_G, "GetUIPanel")
+		if type(panel) == "function" then
+			for _, area in ipairs({ "left", "center", "right", "doublewide" }) do
+				local ok, f = pcall(panel, area)
+				local r = ok and hit(f)
+				if r then return true, r end
+			end
+		end
+		for _, h in pairs(S.hosts) do
+			local list = { h.host }
+			for _, p in ipairs(h.panes) do list[#list + 1] = p.frame list[#list + 1] = p.tab end
+			for _, e in ipairs(h.extras) do list[#list + 1] = e end
+			for _, n in ipairs(h.neighbors) do list[#list + 1] = n.frame end
+			for _, f in ipairs(list) do
+				local r = hit(f)
+				if r then return true, r end
+			end
+		end
+		return false
+	end
+
+	-- MINOR 4: fn() after every look (each Dock.Run, so the Auction House opening or closing, Daylight
+	-- UI's window room laying out, a scale or border change), for a panel that asks Dock.Covered.
+	S.watchers = S.watchers or {}
+	function D.Watch(fn, me)
+		if type(fn) ~= "function" then return end
+		D.Setup(me)
+		for _, w in ipairs(S.watchers) do if w == fn then return end end
+		S.watchers[#S.watchers + 1] = fn
+	end
+	function D.Watched()
+		for _, fn in ipairs(S.watchers) do Safe(fn) end
+	end
+
 	-- Our frame under `parent`; true when it moved. (Back on UIParent: MEDIUM, as made.)
 	function D.Adopt(frame, parent)
 		if type(frame) ~= "table" or type(frame.SetParent) ~= "function" or frame:GetParent() == parent then return false end
@@ -504,8 +574,13 @@ lib.impl = (function()
 		Safe(n.move, spot.x, spot.top)
 	end
 
-	-- The layout worked out and applied. force: placed again even when nothing read changed.
+	-- The layout worked out and applied, then the watchers told (MINOR 4: Dock.Watch).
+	-- force: placed again even when nothing read changed.
 	function D.Run(key, force)
+		D.RunHost(key, force)
+		D.Watched()
+	end
+	function D.RunHost(key, force)
 		local h = S.hosts[key]
 		if not h then return end
 		local host, kind, which = D.Resolve(key)
@@ -633,7 +708,8 @@ lib.impl = (function()
 	-- A look now and one a frame later (a script runs before the window's own code is done).
 	function D.Look(key)
 		local h = S.hosts[key]
-		if not h then return end
+		-- (No such host registered: the watchers still look, MINOR 4.)
+		if not h then Safe(D.Watched) return end
 		Safe(D.Run, key)
 		if h.soon then return end
 		h.soon = true
@@ -689,11 +765,17 @@ lib.impl = (function()
 		local hook = type(me) == "table" and me.Hook or nil
 		if type(R) ~= "table" or type(R.Lay) ~= "function" or type(hook) ~= "function" then return end
 		S.roomHooked = true
-		pcall(hook, R, "Lay", function()
-			for key, h in pairs(S.hosts) do
-				if h.host or h.had then D.After(h, function() lib.impl.Run(key) end) end
-			end
-		end)
+		pcall(hook, R, "Lay", function() lib.impl.RoomLaid() end)
+	end
+
+	-- Daylight UI's room laid its windows out: a look at every host once the slide is over, and the
+	-- watchers then (MINOR 4: also with no host, a window beside Daylight UI's profession window).
+	S.roomLook = S.roomLook or { key = "~room" }
+	function D.RoomLaid()
+		for key, h in pairs(S.hosts) do
+			if h.host or h.had then D.After(h, function() lib.impl.Run(key) end) end
+		end
+		if #S.watchers > 0 then D.After(S.roomLook, function() lib.impl.Watched() end) end
 	end
 
 	-- Daylight UI's own hooks, through the plugin's `me` (the first plugin to give one).

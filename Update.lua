@@ -9,6 +9,12 @@
 -- plugin's first options page: ns.UpdateGroup()) turns it off: then nothing is sent or heard. The
 -- switch is the plugin's own saved variables, <Addon>DB.updateCheck (false = off).
 -- A copy run from its source folder (its version still "@project-version@") stays quiet.
+-- MINOR 4: "Wait for Two Players" (the same group, default off: <Addon>DB.updateTwo == true = on)
+-- names a newer version only once two different players have sent one at least that new: the
+-- highest version two senders reach (each sender's highest kept, keyed by the name the message
+-- came from without any "-Realm": the realm is "" on Forever). One player's test build or typo
+-- alone is never told. Off: as before, one message is enough. Its words are the library's own
+-- (I.TEXT TWO, TWO_DESC), like the chat line.
 --
 -- Each plugin keeps its own addon message prefix (16 characters at most), the one its older
 -- releases used, so every release still hears every other: "## X-Glowey-Prefix: <prefix>" in its
@@ -25,7 +31,7 @@
 -- luacheck: read globals IsInRaid IsInGroup IsInGuild InCombatLockdown GetTime C_Timer CreateFrame
 
 local ADDON, ns = ...
-local MINOR = 3
+local MINOR = 4
 
 local lib = _G.GloweyUpdate
 if type(lib) ~= "table" then
@@ -38,7 +44,7 @@ if (lib.minor or 0) < MINOR then
 lib.minor = MINOR
 lib.impl = (function()
 	local S = lib.state
-	S.addons = S.addons or {}          -- [addon] = { addon, ns, prefix, mine, db, sentAt, waiting, told, newer }
+	S.addons = S.addons or {}          -- [addon] = { addon, ns, prefix, mine, db, sentAt, waiting, told, newer, from }
 	S.order = S.order or {}            -- the records in load order
 	S.byPrefix = S.byPrefix or {}      -- [prefix] = record
 	local I = {}
@@ -90,22 +96,34 @@ lib.impl = (function()
 		return not (type(db) == "table" and db.updateCheck == false)
 	end
 
-	-- The switch, for the plugin's first options page (its own saved variables: no default needed).
+	-- Whether "Wait for Two Players" is on (MINOR 4; absent = off).
+	function I.Two(addon)
+		local db = _G[addon .. "DB"]
+		return type(db) == "table" and db.updateTwo == true
+	end
+
+	local function DB(addon)
+		local name = addon .. "DB"
+		local db = _G[name]
+		if type(db) ~= "table" then
+			db = {}
+			_G[name] = db
+		end
+		return db
+	end
+
+	-- The switches, for the plugin's first options page (its own saved variables: no default needed).
 	function I.Group(addon, pns)
 		local L = Words(pns)
 		return { label = L["Updates"], items = {
 			{ type = "toggle", label = L["Tell Me When a Newer Version Is Out"],
 			  desc = L["Your copy tells others in your guild and group which version it is, and you hear about a newer one (once a session). Off: nothing is sent or heard."],
 			  get = function() return I.On(addon) end,
-			  set = function(v)
-				local name = addon .. "DB"
-				local db = _G[name]
-				if type(db) ~= "table" then
-					db = {}
-					_G[name] = db
-				end
-				db.updateCheck = v and nil or false
-			  end },
+			  set = function(v) DB(addon).updateCheck = v and nil or false end },
+			{ type = "toggle", label = I.T("TWO"), desc = I.T("TWO_DESC"),
+			  get = function() return I.Two(addon) end,
+			  set = function(v) DB(addon).updateTwo = v and true or nil end,
+			  disabled = function() return not I.On(addon) end },
 		} }
 	end
 
@@ -158,25 +176,32 @@ lib.impl = (function()
 	I.TEXT = {
 		enUS = { ONE = "Newer version: %s. Update in CurseForge or WowUp.",
 			MANY = "Newer versions: %s. Update in CurseForge or WowUp.",
-			EACH = "%s %s (you have %s)", SEP = ", " },
+			EACH = "%s %s (you have %s)", SEP = ", ",
+			TWO = "Wait for Two Players", TWO_DESC = "Tells of a newer version only once two different players have it." },
 		deDE = { ONE = "Neuere Version: %s. Aktualisieren über CurseForge oder WowUp.",
 			MANY = "Neuere Versionen: %s. Aktualisieren über CurseForge oder WowUp.",
-			EACH = "%s %s (du hast %s)", SEP = ", " },
+			EACH = "%s %s (du hast %s)", SEP = ", ",
+			TWO = "Auf zwei Spieler warten", TWO_DESC = "Meldet eine neuere Version erst, wenn zwei verschiedene Spieler sie haben." },
 		esES = { ONE = "Versión más nueva: %s. Actualiza con CurseForge o WowUp.",
 			MANY = "Versiones más nuevas: %s. Actualiza con CurseForge o WowUp.",
-			EACH = "%s %s (tienes %s)", SEP = ", " },
+			EACH = "%s %s (tienes %s)", SEP = ", ",
+			TWO = "Esperar a dos jugadores", TWO_DESC = "Avisa de una versión nueva solo cuando dos jugadores distintos la tienen." },
 		frFR = { ONE = "Nouvelle version : %s. Mettez à jour via CurseForge ou WowUp.",
 			MANY = "Nouvelles versions : %s. Mettez à jour via CurseForge ou WowUp.",
-			EACH = "%s %s (vous avez %s)", SEP = ", " },
+			EACH = "%s %s (vous avez %s)", SEP = ", ",
+			TWO = "Attendre deux joueurs", TWO_DESC = "Signale une nouvelle version seulement quand deux joueurs différents l'ont." },
 		koKR = { ONE = "새 버전: %s. CurseForge 또는 WowUp으로 업데이트하세요.",
 			MANY = "새 버전들: %s. CurseForge 또는 WowUp으로 업데이트하세요.",
-			EACH = "%s %s (현재 %s)", SEP = ", " },
+			EACH = "%s %s (현재 %s)", SEP = ", ",
+			TWO = "플레이어 두 명 확인", TWO_DESC = "서로 다른 플레이어 두 명이 새 버전을 가졌을 때만 알립니다." },
 		ruRU = { ONE = "Новая версия: %s. Обновите через CurseForge или WowUp.",
 			MANY = "Новые версии: %s. Обновите через CurseForge или WowUp.",
-			EACH = "%s %s (у вас %s)", SEP = ", " },
+			EACH = "%s %s (у вас %s)", SEP = ", ",
+			TWO = "Ждать двух игроков", TWO_DESC = "Сообщает о новой версии, только когда она есть у двух разных игроков." },
 		zhCN = { ONE = "新版本：%s。请通过CurseForge或WowUp更新。",
 			MANY = "多个新版本：%s。请通过CurseForge或WowUp更新。",
-			EACH = "%s %s（你的是 %s）", SEP = "，" },
+			EACH = "%s %s（你的是 %s）", SEP = "，",
+			TWO = "等待两名玩家", TWO_DESC = "仅当两名不同的玩家都有新版本时才提示。" },
 	}
 
 	-- The language: the first plugin's pick (ns.LOCALE: Daylight UI's, else the standalone
@@ -237,7 +262,31 @@ lib.impl = (function()
 		return line
 	end
 
-	function I.Heard(prefix, text, channel)
+	-- Who sent it, for "Wait for Two Players": the name without any "-Realm" (the realm is "" on
+	-- Forever, so never part of the key); nil when unknown or secret.
+	function I.Who(sender)
+		local secret = _G.issecretvalue
+		if secret and secret(sender) then return nil end
+		if type(sender) ~= "string" then return nil end
+		local name = sender:match("^([^%-]+)")
+		if name and name ~= "" then return name end
+	end
+
+	-- The highest version two different senders reach: the second highest of each sender's
+	-- highest (a sender at 1.3.0 counts for 1.2.0 too). nil while fewer than two have sent one.
+	function I.Confirmed(from)
+		local first, second
+		for _, v in pairs(from) do
+			if not first or Newer(v, first) then
+				first, second = v, first
+			elseif not second or Newer(v, second) then
+				second = v
+			end
+		end
+		return second
+	end
+
+	function I.Heard(prefix, text, channel, sender)
 		-- (Every addon's messages come here: the prefix first, so the rest are let go at once. A
 		-- secret one can't be compared, so that's asked of it before.)
 		local secret = _G.issecretvalue
@@ -249,6 +298,16 @@ lib.impl = (function()
 		local v = text:match("^V\t(%d+%.%d+%.%d+)$")
 		if not v then return end
 		if Newer(v, rec.mine) then
+			-- (Each sender's highest, kept whatever the switch, so turning it on counts them.)
+			local who = I.Who(sender)
+			if who then
+				rec.from = rec.from or {}
+				if not rec.from[who] or Newer(v, rec.from[who]) then rec.from[who] = v end
+			end
+			if I.Two(rec.addon) then
+				v = rec.from and I.Confirmed(rec.from)
+				if not v then return end
+			end
 			if not rec.told then
 				-- (Kept, the highest heard; told with the rest of the batch once the wait is over.)
 				if not rec.newer or Newer(v, rec.newer) then rec.newer = v end
@@ -264,9 +323,9 @@ lib.impl = (function()
 		for _, rec in ipairs(S.order) do pcall(fn, rec) end
 	end
 
-	function I.OnEvent(event, a, b, c)
+	function I.OnEvent(event, a, b, c, d)
 		if event == "CHAT_MSG_ADDON" then
-			pcall(I.Heard, a, b, c)
+			pcall(I.Heard, a, b, c, d)
 		elseif event == "PLAYER_LOGIN" then
 			C_Timer.After(15, function()
 				local guild = IsInGuild()
@@ -295,17 +354,28 @@ lib.impl = (function()
 		end
 	end
 
-	-- The one frame, made by the first plugin to register; its events go to the newest code.
+	-- The one frame, made by the first plugin to register; its events go to the newest code. (MINOR
+	-- 4 passes the sender on too: a frame an older copy made, whose script dropped it, gets ours.)
+	local function Script(_, event, a, b, c, d) lib.impl.OnEvent(event, a, b, c, d) end
 	local function Listen()
-		if S.frame then return end
+		if S.frame then
+			if (S.frameMinor or 0) < 4 then
+				S.frame:SetScript("OnEvent", Script)
+				S.frameMinor = 4
+			end
+			return
+		end
 		local f = CreateFrame("Frame")
 		f:RegisterEvent("PLAYER_LOGIN")
 		f:RegisterEvent("GROUP_ROSTER_UPDATE")
 		f:RegisterEvent("PLAYER_REGEN_ENABLED")
 		f:RegisterEvent("CHAT_MSG_ADDON")
-		f:SetScript("OnEvent", function(_, event, a, b, c) lib.impl.OnEvent(event, a, b, c) end)
+		f:SetScript("OnEvent", Script)
 		S.frame = f
+		S.frameMinor = 4
 	end
+	-- (Installed after an older copy made the frame: its script is ours from now, every plugin's.)
+	if S.frame then Listen() end
 
 	-- A plugin takes part (its copy of this file calls it as it loads). False for a dev copy, a
 	-- client without addon messages, or a prefix another plugin already has.
