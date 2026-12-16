@@ -53,7 +53,9 @@
 -- draws its own (thin border, its chevron), tucked under the edge it hangs from by that edge's border.
 -- MINOR 20, looks another addon brings: GloweyHost.RegisterLook(key, label, provider, opts) adds a
 -- choice to the Look dropdown, drawn the way Polestar's is (see I.RegisterLook); nothing changes
--- while none is registered.
+-- while none is registered. Also settings another addon holds (I.Pin): GloweyHost.Pin(addon, path,
+-- value) answers that value for the path, refuses writes to it and hides its row; GloweyHost.
+-- HidePage(addon, pageId) leaves a page out of the list; nothing changes while none is held.
 -- With Daylight UI they use its public API first,
 -- and a few of its inside parts (Motion, Sound, Pad, Win.Feel / Win.Room) only after a type check,
 -- a version check (I.DuiAtLeast) and a pcall, with a fallback of the game's own.
@@ -118,6 +120,10 @@ lib.impl = (function()
 	S.lookOrder = S.lookOrder or {}
 	S.lookPrefer = S.lookPrefer or {}
 	S.texts = S.texts or setmetatable({}, { __mode = "k" })     -- [font string] = { file, flags }
+	-- Settings another addon holds (MINOR 20, I.Pin): [addon] = { [path] = value }; pages it hides:
+	-- [addon] = { [pageId] = true }.
+	S.pins = S.pins or {}
+	S.hiddenPages = S.hiddenPages or {}
 
 	local I = { api = {}, me = {}, host = {} }
 	local A = I.api
@@ -391,9 +397,19 @@ lib.impl = (function()
 
 	local function Defaults(rec) return rec.module and rec.module.defaults or nil end
 
+	-- A setting another addon holds (I.Pin), else nil.
+	local function Pinned(scope, path)
+		local pins = type(scope) == "string" and S.pins[scope]
+		if not pins or type(path) ~= "string" then return nil end
+		return pins[path]
+	end
+	I.Pinned = Pinned
+
 	function I.Get(scope, path)
 		local rec = Rec(scope)
 		if not rec or not rec.module or not rec.standalone then return nil end
+		local held = Pinned(scope, path)
+		if held ~= nil then return Copy(held) end
 		local v = GetPath(Store(rec).values, path)
 		if v == nil then
 			v = GetPath(Defaults(rec), path)
@@ -408,6 +424,8 @@ lib.impl = (function()
 	function I.Set(scope, path, value)
 		local rec = Rec(scope)
 		if not rec or not rec.module or not rec.standalone or type(path) ~= "string" then return false end
+		-- (Held by another addon: nothing written, nothing said.)
+		if Pinned(scope, path) ~= nil then return false end
 		SetPath(Store(rec).values, path, value)
 		I.Fire("SettingChanged", scope, path, value)
 		I.RepaintSoon()
@@ -434,6 +452,53 @@ lib.impl = (function()
 		local rec = Rec(name)
 		return rec and rec.standalone and rec.module or nil
 	end
+
+	-- Settings another addon holds (MINOR 20). GloweyHost.Pin(addon, path, value): without Daylight
+	-- UI, Get answers value for that exact path (the saved value is kept, never written), Set refuses
+	-- it, and the options row whose key is path is not drawn. value nil lets it go. Pinned before
+	-- PLAYER_LOGIN (an addon's files run before it), nothing is said: no plugin has read its
+	-- settings for keeps yet (GloweyLib Settings.lua keeps nothing before Login). After login,
+	-- SettingChanged tells the plugin, as a player's change would.
+	-- GloweyHost.HidePage(addon, pageId, hide): the page is left out of the list (hide false: back);
+	-- its groups with no setting row (no item with a key: a plugin's shared groups on its first
+	-- page) are drawn on the plugin's first page still listed.
+	function I.Pin(addon, path, value)
+		if type(addon) ~= "string" or type(path) ~= "string" or path == "" then return false end
+		local pins = S.pins[addon]
+		if not pins then
+			if value == nil then return true end
+			pins = {}
+			S.pins[addon] = pins
+		end
+		local was = pins[path]
+		pins[path] = Copy(value)
+		if S.loggedIn and not Same(was, value) then
+			local rec = Rec(addon)
+			if rec and rec.standalone and rec.module then
+				I.Fire("SettingChanged", addon, path, I.Get(addon, path))
+				I.RepaintSoon()
+			end
+		end
+		return true
+	end
+
+	function I.HidePage(addon, pageId, hide)
+		if type(addon) ~= "string" or pageId == nil then return false end
+		local pages = S.hiddenPages[addon]
+		if not pages then
+			pages = {}
+			S.hiddenPages[addon] = pages
+		end
+		pages[tostring(pageId)] = hide ~= false or nil
+		if S.loggedIn then I.RepaintSoon() end
+		return true
+	end
+
+	local function PageHidden(addon, page)
+		local pages = S.hiddenPages[addon]
+		return pages and type(page) == "table" and pages[tostring(page.id)] == true or false
+	end
+	I.PageHidden = PageHidden
 
 	-- The shared look (the accent, window opacity), kept in every plugin's saved table: the newest wins.
 	local function SaveGeneral()
@@ -2882,9 +2947,15 @@ lib.impl = (function()
 			local rec = S.addons[name]
 			local pages = rec.standalone and rec.module and rec.module.options and rec.module.options.pages
 			if type(pages) == "table" and #pages > 0 then
-				out[#out + 1] = { kind = "plugin", rec = rec }
+				local list = {}
 				for _, page in ipairs(pages) do
-					out[#out + 1] = { kind = "page", rec = rec, page = page, label = Value(page.label) or page.id }
+					if not PageHidden(name, page) then
+						list[#list + 1] = { kind = "page", rec = rec, page = page, label = Value(page.label) or page.id }
+					end
+				end
+				if #list > 0 then
+					out[#out + 1] = { kind = "plugin", rec = rec }
+					for _, e in ipairs(list) do out[#out + 1] = e end
 				end
 			end
 		end
@@ -3640,7 +3711,33 @@ lib.impl = (function()
 		Ink(head.desc, "TEXT")
 		head:SetHeight(26 + dh)
 		local y = 26 + dh + 18
-		for _, group in ipairs(page.groups or EMPTY) do
+		local groups = page.groups or EMPTY
+		-- (Pages another addon hid, I.HidePage: their groups with no setting row come here, on the
+		-- plugin's first page still listed.)
+		if rec and S.hiddenPages[rec.name] then
+			local pages = rec.module and rec.module.options and rec.module.options.pages or EMPTY
+			local first
+			for _, p in ipairs(pages) do
+				if not PageHidden(rec.name, p) then first = p break end
+			end
+			if first == page then
+				groups = {}
+				for _, g in ipairs(page.groups or EMPTY) do groups[#groups + 1] = g end
+				for _, p in ipairs(pages) do
+					if PageHidden(rec.name, p) then
+						for _, g in ipairs(p.groups or EMPTY) do
+							local keyed = false
+							for _, item in ipairs(type(g) == "table" and g.items or EMPTY) do
+								if type(item) == "table" and item.key ~= nil then keyed = true break end
+							end
+							if type(g) == "table" and not keyed then groups[#groups + 1] = g end
+						end
+					end
+				end
+			end
+		end
+		local scope = rec and rec.name
+		for _, group in ipairs(groups) do
 			if not Value(group.hidden, ctx.get) then
 				local glabel = Value(group.label)
 				if type(glabel) == "string" and glabel ~= "" then
@@ -3658,7 +3755,8 @@ lib.impl = (function()
 					y = y + 20 + gh + 10
 				end
 				for _, item in ipairs(group.items or EMPTY) do
-					if type(item) == "table" and not Value(item.hidden, ctx.get) then
+					if type(item) == "table" and not Value(item.hidden, ctx.get)
+						and not (scope and item.key ~= nil and Pinned(scope, item.key) ~= nil) then
 						local ok, ny = pcall(Row, item, ctx, y)
 						if ok then y = ny elseif geterrorhandler then geterrorhandler()(ny) end
 					end
@@ -3682,8 +3780,13 @@ lib.impl = (function()
 		local rec = addon and Rec(addon)
 		local pages = rec and rec.module and rec.module.options and rec.module.options.pages
 		if type(pages) == "table" and pages[1] then
-			local id = pages[1].id
-			for _, p in ipairs(pages) do if p.id == pageId then id = p.id end end
+			-- (A page another addon hid is never opened: the first one listed is, I.HidePage.)
+			local id
+			for _, p in ipairs(pages) do
+				if id == nil and not PageHidden(addon, p) then id = p.id end
+			end
+			id = id == nil and pages[1].id or id
+			for _, p in ipairs(pages) do if p.id == pageId and not PageHidden(addon, p) then id = p.id end end
 			S.page = addon .. "." .. tostring(id)
 		elseif addon == nil and S.page == nil then
 			S.page = "general"
@@ -5254,6 +5357,19 @@ lib.LookActive = lib.LookActive or function(key)
 	local f = lib.impl.LookActive
 	if type(f) ~= "function" then return false end
 	return f(key)
+end
+-- Settings another addon holds (MINOR 20, I.Pin / I.HidePage): through the newest copy at each call.
+--   GloweyHost.Pin(addon, path, value) -> true when held (value nil lets it go)
+--   GloweyHost.HidePage(addon, pageId, hide) -> true when done
+lib.Pin = lib.Pin or function(...)
+	local f = lib.impl.Pin
+	if type(f) ~= "function" then return false end
+	return f(...)
+end
+lib.HidePage = lib.HidePage or function(...)
+	local f = lib.impl.HidePage
+	if type(f) ~= "function" then return false end
+	return f(...)
 end
 end
 
