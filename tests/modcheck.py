@@ -1444,6 +1444,120 @@ eq(#FOLLOWS + #MOTIONS, 1, "a plain window: followed")
     return s
 
 
+LOOK_CHECK = r"""
+local lib = GloweyHost
+local P = {
+	Ink = function(role) if role == "TEXT" then return 0.1, 0.2, 0.3, 1 end end,
+	Accent = function() return 0.4, 0.5, 0.6 end,
+	Font = function() return "Interface\\AddOns\\X\\Face.ttf", "OUTLINE" end,
+	Skin = function(layer, kind) layer.__painted = kind end,
+}
+eq(lib.RegisterLook("x", "X", P, { prefer = true }), true, "registered")
+Fire("ADDON_LOADED", "TestAddon")
+Fire("ADDON_LOADED", "OtherAddon")
+Fire("PLAYER_LOGIN")
+RunTimers(1)
+eq(lib.impl.Look(), "x", "picked at the login")
+eq(lib.LookActive("x"), true, "LookActive")
+eq(NS_TestAddon.Host.Look(), "x", "Host.Look")
+local w = CreateFrame("Frame", nil, UIParent)
+w:Show()
+lib.API.Skin(w, { window = true })
+local layer = w.__gloweySkin.layers and w.__gloweySkin.layers.x
+eq(layer and layer.__painted, "window", "the window painted by the look")
+eq(w.__gloweySkin.bg:IsShown(), false, "Glowey's ground hidden")
+local r = lib.API.Accent()
+eq(r, 0.4, "the look's accent")
+eq((lib.API.Text(w, "body"):GetFont()), "Interface\\AddOns\\X\\Face.ttf", "the look's font")
+"""
+
+
+@case
+def Host_look_newest_copy_first():
+    # MINOR 20: the copy loaded first is the newest; an older plugin's copy (v1.5.0, MINOR 19) loads
+    # after it and changes nothing: a look registered through GloweyHost still draws.
+    s = State()
+    s.load("Host.lua")
+    old = C.git("GloweyLib", "show", "v1.5.0:Host.lua")
+    if old is None:
+        s.fails_extra = ["no v1.5.0:Host.lua"]
+        return s
+    s.load("Host.lua", addon="OtherAddon", src=old)
+    s.run(LOOK_CHECK)
+    return s
+
+
+@case
+def Host_look_older_copy_first():
+    # MINOR 20: an older plugin's copy (v1.5.0, MINOR 19) loads first, this one after it: the shared
+    # table gets RegisterLook and the newest code serves it.
+    s = State()
+    old = C.git("GloweyLib", "show", "v1.5.0:Host.lua")
+    if old is None:
+        s.fails_extra = ["no v1.5.0:Host.lua"]
+        return s
+    s.load("Host.lua", addon="OtherAddon", src=old)
+    s.load("Host.lua")
+    s.run(LOOK_CHECK)
+    return s
+
+
+@case
+def Host_look_kept_by_a_newer_copy():
+    # MINOR 20: a look registered, then a newer copy (MINOR 21) loads: the registration is in the
+    # shared state, so the newer code still draws it.
+    s = State()
+    s.load("Host.lua")
+    s.run(r"""
+GloweyHost.RegisterLook("x", "X", { Skin = function(layer, kind) layer.__painted = kind end,
+	Accent = function() return 0.4, 0.5, 0.6 end })
+""")
+    s.load("Host.lua", addon="OtherAddon", src=newer(lib_src("Host.lua")))
+    s.run(r"""
+eq(GloweyHost.impl.Marker and GloweyHost.impl.Marker(), "new", "the newer copy serves")
+Fire("ADDON_LOADED", "TestAddon")
+Fire("PLAYER_LOGIN")
+GloweyHost.impl.SetGeneral("look", "x")
+RunTimers(1)
+eq(GloweyHost.impl.Look(), "x", "the look kept")
+local w = CreateFrame("Frame", nil, UIParent)
+w:Show()
+GloweyHost.API.Skin(w, { kind = "panel" })
+local layer = w.__gloweySkin.layers and w.__gloweySkin.layers.x
+eq(layer and layer.__painted, "panel", "painted by the newer code through the kept provider")
+eq((GloweyHost.API.Accent()), 0.4, "the look's accent")
+""")
+    return s
+
+
+@case
+def Host_look_none_registered_unchanged():
+    # MINOR 20: with no look registered, the windows are as before: Glowey's look, the standard font
+    # without flags, Glowey's ground shown, no look in the dropdown's choices.
+    s = State()
+    s.load("Host.lua")
+    s.run(r"""
+Fire("ADDON_LOADED", "TestAddon")
+Fire("PLAYER_LOGIN")
+RunTimers(1)
+local I = GloweyHost.impl
+eq(I.Look(), "glowey", "Glowey's look")
+local w = CreateFrame("Frame", nil, UIParent)
+w:Show()
+GloweyHost.API.Skin(w, { window = true })
+eq(w.__gloweySkin.bg:IsShown(), true, "Glowey's ground")
+eq(w.__gloweySkin.layers, nil, "no layer")
+local f, _, flags = GloweyHost.API.Text(w, "body"):GetFont()
+eq(f, STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", "the standard font")
+eq(flags, "", "no flags")
+local v, o = {}, {}
+I.LookChoices(v, o)
+eq(#o, 0, "no registered choice")
+eq(GloweyHost.LookActive("glowey"), true, "LookActive answers for the built-in look too")
+""")
+    return s
+
+
 @case
 def Guide_pad_waits_out_a_fight():
     s = State()

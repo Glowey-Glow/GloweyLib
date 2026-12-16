@@ -51,6 +51,9 @@
 -- newer one is let through, its call checked and pcall'd, and its raise lands on the fallback.
 -- MINOR 19, FoldTab / FoldFit / FoldLit / FoldSeam: a docked panel's fold tab drawn as Daylight UI
 -- draws its own (thin border, its chevron), tucked under the edge it hangs from by that edge's border.
+-- MINOR 20, looks another addon brings: GloweyHost.RegisterLook(key, label, provider, opts) adds a
+-- choice to the Look dropdown, drawn the way Polestar's is (see I.RegisterLook); nothing changes
+-- while none is registered.
 -- With Daylight UI they use its public API first,
 -- and a few of its inside parts (Motion, Sound, Pad, Win.Feel / Win.Room) only after a type check,
 -- a version check (I.DuiAtLeast) and a pcall, with a fallback of the game's own.
@@ -71,7 +74,7 @@
 -- luacheck: read globals IsMouseButtonDown
 
 local ADDON, ns = ...
-local MINOR = 19
+local MINOR = 20
 
 local lib = _G.GloweyHost
 if type(lib) ~= "table" then
@@ -110,6 +113,11 @@ lib.impl = (function()
 	S.insets = S.insets or setmetatable({}, { __mode = "k" })
 	S.bars = S.bars or setmetatable({}, { __mode = "k" })
 	S.looked = S.looked or setmetatable({}, { __mode = "k" })
+	-- Looks another addon registers (MINOR 20): [key] = { key, label, p = provider, opts }, in order.
+	S.looks = S.looks or {}
+	S.lookOrder = S.lookOrder or {}
+	S.lookPrefer = S.lookPrefer or {}
+	S.texts = S.texts or setmetatable({}, { __mode = "k" })     -- [font string] = { file, flags }
 
 	local I = { api = {}, me = {}, host = {} }
 	local A = I.api
@@ -489,6 +497,7 @@ lib.impl = (function()
 		for sw in pairs(S.switches) do if sw.Paint then Safe(sw.Paint) end end
 		if S.mapButton then I.MapPaint() end
 		I.RepaintBlizzard()
+		Safe(I.Refont)
 		I.RepaintSoon()
 	end
 
@@ -496,6 +505,20 @@ lib.impl = (function()
 	function I.PolestarChanged()
 		S.colors = nil
 		if I.Look() ~= "polestar" then return end
+		I.StyleSoon()
+	end
+
+	-- A registered look changed (its provider's OnChanged, MINOR 20): while it is the one drawn, its
+	-- shells are painted again by its provider (each layer's kind forgotten, so I.PaintShell asks its
+	-- Skin again), then every ink, font and restyler, as for any look change.
+	function I.LookChanged(key)
+		S.colors = nil
+		if I.Look() ~= key then return end
+		for frame in pairs(S.shells) do
+			local s = frame.__gloweySkin
+			local layer = s and s.layers and s.layers[key]
+			if layer then layer.kind = nil end
+		end
 		I.StyleSoon()
 	end
 
@@ -688,11 +711,126 @@ lib.impl = (function()
 	end
 	I.Polestar = Polestar
 
-	-- The look drawn now: the player's pick; Polestar's only while Polestar is there.
+	-- ---------------------------------------------------------------------------------------------
+	-- Looks another addon brings (MINOR 20). GloweyHost.RegisterLook(key, label, provider, opts):
+	--   key       a word of letters, digits and _ (not glowey, game or polestar), saved as the pick
+	--   label     its name in the Look dropdown
+	--   provider  a table; each field optional, each call pcall'd:
+	--     Ink(role) -> r, g, b[, a]    role: TITLE VALUE TEXT LABEL OFF GOOD WARN BAD DAMAGE MONEY
+	--                                  (nil: Glowey's ink for that role)
+	--     Accent() -> r, g, b          (nil: Glowey's accent)
+	--     Font() -> file[, flags]      the windows' font (Latin languages only: a language whose
+	--                                  letters it may lack keeps the game's font for it)
+	--     Skin(layer, kind) -> [false] paints a shell's layer (a child frame under the frame, its
+	--                                  size): kind window, panel, menu, button or editbox. An error or
+	--                                  false: that frame keeps Glowey's look, as Polestar's refusals.
+	--     OnChanged(fn)                fn() after the look's colors or font change: drawn again
+	--   opts.prefer  picked once, the first time it is registered for this account's saved look; the
+	--                player's later pick stays (S.general.lookOffered remembers it was offered).
+	-- Painted the way Polestar's look is (I.Look, I.InkOf, A.Accent, ShellLook / I.PaintShell);
+	-- registering after windows are drawn draws them again. Any copy's registration lands in the
+	-- shared state, so it holds whichever plugin's copy of this file is the newest.
+	-- ---------------------------------------------------------------------------------------------
+
+	local BUILTIN_LOOKS = { glowey = true, game = true, polestar = true }
+
+	-- A registered look's record, else nil.
+	local function Registered(look)
+		local r = type(look) == "string" and S.looks[look]
+		if type(r) == "table" and type(r.p) == "table" then return r end
+		return nil
+	end
+	I.Registered = Registered
+
+	-- A provider's function, else nil.
+	local function LookFn(r, name)
+		local f = r and r.p[name]
+		return type(f) == "function" and f or nil
+	end
+
+	function I.RegisterLook(key, label, provider, opts)
+		if type(key) ~= "string" or not key:match("^[%w_]+$") or BUILTIN_LOOKS[key] then return false end
+		if type(label) ~= "string" or label == "" or type(provider) ~= "table" then return false end
+		opts = type(opts) == "table" and opts or {}
+		local r = S.looks[key]
+		if not r then
+			r = { key = key }
+			S.looks[key] = r
+			S.lookOrder[#S.lookOrder + 1] = key
+		end
+		r.label, r.p, r.opts, r.hooked = label, provider, opts, nil
+		if opts.prefer then S.lookPrefer[key] = true end
+		-- (Before the login the saved look isn't known yet: PLAYER_LOGIN does the rest.)
+		if S.loggedIn and S.anyStandalone then
+			I.HookLooks()
+			I.PreferLooks()
+			S.colors = nil
+			if I.Look() == key then
+				-- (A new provider: its layers painted again.)
+				I.LookChanged(key)
+			end
+		end
+		return true
+	end
+
+	-- The looks registered with opts.prefer, each picked once (the first time it is offered here).
+	-- True when the pick changed.
+	function I.PreferLooks()
+		local changed = false
+		for _, key in ipairs(S.lookOrder) do
+			if S.lookPrefer[key] and Registered(key) then
+				local offered = type(S.general.lookOffered) == "table" and S.general.lookOffered or {}
+				if not offered[key] then
+					offered[key] = true
+					S.general.lookOffered = offered
+					S.general.look = key
+					changed = true
+				end
+			end
+		end
+		if changed then
+			SaveGeneral()
+			S.colors = nil
+			I.StyleSoon()
+		end
+		return changed
+	end
+
+	-- Each registered look's OnChanged, hooked once (with the standalone windows only, as Polestar's).
+	function I.HookLooks()
+		for _, key in ipairs(S.lookOrder) do
+			local r = Registered(key)
+			local on = LookFn(r, "OnChanged")
+			if on and not r.hooked then
+				r.hooked = true
+				pcall(on, function() lib.impl.LookChanged(key) end)
+			end
+		end
+	end
+
+	-- Whether the standalone windows are drawn in that look now (false with Daylight UI).
+	function I.LookActive(key)
+		return S.anyStandalone == true and I.Look() == key
+	end
+
+	-- The Look dropdown's registered choices, added to its values and order.
+	function I.LookChoices(values, order)
+		for _, key in ipairs(S.lookOrder) do
+			local r = Registered(key)
+			if r then
+				if values then values[key] = r.label end
+				if order then order[#order + 1] = key end
+			end
+		end
+	end
+
+	-- The look drawn now: the player's pick; Polestar's only while Polestar is there, a registered
+	-- one only while registered.
 	function I.Look()
 		local look = S.general.look
 		if look == "game" then return "game" end
 		if look == "polestar" and Polestar() then return "polestar" end
+		if Registered(look) then return look end
 		return "glowey"
 	end
 
@@ -702,6 +840,12 @@ lib.impl = (function()
 		if look == "polestar" then
 			local ok, r, g, b = pcall(Polestar().Color, POLESTAR_INK[key] or "text")
 			if ok and type(r) == "number" then return { r, g, b } end
+		elseif look ~= "glowey" then
+			local f = LookFn(Registered(look), "Ink")
+			if f then
+				local ok, r, g, b = pcall(f, INK[key] and key or "TEXT")
+				if ok and type(r) == "number" and type(g) == "number" and type(b) == "number" then return { r, g, b } end
+			end
 		end
 		return INK[key] or INK.TEXT
 	end
@@ -712,6 +856,12 @@ lib.impl = (function()
 		if look == "polestar" then
 			local ok, r, g, b = pcall(Polestar().Accent)
 			if ok and type(r) == "number" then return r, g, b end
+		elseif look ~= "glowey" then
+			local f = LookFn(Registered(look), "Accent")
+			if f then
+				local ok, r, g, b = pcall(f)
+				if ok and type(r) == "number" and type(g) == "number" and type(b) == "number" then return r, g, b end
+			end
 		end
 		local c = S.general.accent
 		return c[1], c[2], c[3]
@@ -747,7 +897,49 @@ lib.impl = (function()
 		return LANG_FONT[file]
 	end
 
-	function A.Font() return I.LangFont(S.locale) or _G.STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF" end
+	-- A registered look's font (MINOR 20): file, flags; nil for a language whose letters a look's font
+	-- may lack (only the Latin-letter languages take it) or when the look gives none.
+	local LATIN = { enUS = true, deDE = true, esES = true, frFR = true }
+	function I.LookFont()
+		local look = I.Look()
+		if not Registered(look) or not LATIN[I.LangFile(S.locale)] then return nil end
+		local f = LookFn(Registered(look), "Font")
+		if not f then return nil end
+		local ok, file, flags = pcall(f)
+		if not ok or type(file) ~= "string" or file == "" then return nil end
+		return file, type(flags) == "string" and flags or ""
+	end
+	-- The flags our text is drawn with: a registered look's, else none (as before MINOR 20).
+	function I.FontFlags()
+		if I.LangFont(S.locale) then return "" end
+		local file, flags = I.LookFont()
+		return file and flags or ""
+	end
+
+	function A.Font() return I.LangFont(S.locale) or I.LookFont() or _G.STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF" end
+
+	-- A text this file made, set in the look's font now and drawn again in a new one (I.Refont). A
+	-- text whose font a plugin has changed since (GetFont no longer the file set here) is left alone.
+	function I.SetTextFont(fs, size)
+		local file, flags = A.Font(), I.FontFlags()
+		fs:SetFont(file, size, flags)
+		S.texts[fs] = { file = file, flags = flags, size = size }
+	end
+	-- Every such text in the look's font, if it changed (RepaintAll). Nothing to do while it didn't.
+	function I.Refont()
+		local file, flags = A.Font(), I.FontFlags()
+		for fs, e in pairs(S.texts) do
+			if e.file ~= file or e.flags ~= flags then
+				local ok, cur = pcall(fs.GetFont, fs)
+				if ok and cur == e.file then
+					fs:SetFont(file, e.size, flags)
+					e.file, e.flags = file, flags
+				else
+					S.texts[fs] = nil
+				end
+			end
+		end
+	end
 	function A.FontFile(key)
 		if I.LangFont(S.locale) then return A.Font() end
 		for _, f in ipairs(FONTS) do
@@ -779,7 +971,7 @@ lib.impl = (function()
 
 	function A.Text(parent, size, justify)
 		local fs = parent:CreateFontString(nil, "OVERLAY")
-		fs:SetFont(A.Font(), SIZES[size] or SIZES.body, "")
+		I.SetTextFont(fs, SIZES[size] or SIZES.body)
 		fs:SetShadowOffset(1, -1)
 		fs:SetShadowColor(0, 0, 0, 0.9)
 		fs:SetJustifyH(justify or "LEFT")
@@ -833,11 +1025,20 @@ lib.impl = (function()
 	end
 
 	-- The look a shell is drawn in. (o.own: always ours, a color swatch; a frame Polestar couldn't
-	-- paint stays ours too.)
+	-- paint stays ours too, and one a registered look refused, MINOR 20.)
 	local function ShellLook(s)
 		local look = (s.opts and s.opts.own) and "glowey" or I.Look()
 		if look == "polestar" and s.psFailed then look = "glowey" end
+		if s.lookFailed and s.lookFailed[look] then look = "glowey" end
 		return look
+	end
+
+	-- A registered look's Skin on a shell's layer: true when painted (an error or false: refused).
+	function I.PaintLook(look, layer, kind)
+		local f = LookFn(Registered(look), "Skin")
+		if not f then return false end
+		local ok, res = pcall(f, layer, kind)
+		return ok and res ~= false
 	end
 
 	function I.PaintShell(frame)
@@ -880,6 +1081,14 @@ lib.impl = (function()
 			layer.kind = kind
 			if look == "game" then
 				I.PaintGame(layer, kind)
+			elseif look ~= "polestar" then
+				if not I.PaintLook(look, layer, kind) then
+					-- (The registered look refused it: this frame keeps Glowey's look.)
+					s.lookFailed = s.lookFailed or {}
+					s.lookFailed[look] = true
+					layer:Hide()
+					return I.PaintShell(frame)
+				end
 			elseif not pcall(Polestar().Skin, layer, I.POLESTAR_KIND[kind] or "panel") then
 				-- (Polestar refused it: this frame keeps Glowey's look.)
 				s.psFailed = true
@@ -2000,7 +2209,7 @@ lib.impl = (function()
 		local e = CreateFrame("EditBox", nil, parent)
 		e:SetSize(160, 24)
 		e:SetAutoFocus(false)
-		e:SetFont(A.Font(), 12, "")
+		I.SetTextFont(e, 12)
 		e:SetTextColor(1, 1, 1)
 		A.Skin(e, { bgAlpha = 0.6, kind = "editbox" })
 		local left = opts.search and 22 or 6
@@ -2294,7 +2503,7 @@ lib.impl = (function()
 				local okF, f = pcall(m.fontOf, key)
 				own = okF and f or nil
 			end
-			row.text:SetFont(type(own) == "string" and own or A.Font(), SIZES.body, "")
+			row.text:SetFont(type(own) == "string" and own or A.Font(), SIZES.body, type(own) == "string" and "" or I.FontFlags())
 			row.text:SetText(type(word) == "string" and word or tostring(key))
 			widest = math.max(widest, math.ceil(row.text:GetUnboundedStringWidth() or 0))
 			Ink(row.text, row.picked and "VALUE" or "TEXT")
@@ -2626,11 +2835,13 @@ lib.impl = (function()
 			  values = function()
 				local v = { glowey = "Glowey", game = T("Blizzard Style") }
 				if lib.impl.Polestar() then v.polestar = "Polestar" end
+				lib.impl.LookChoices(v, nil)
 				return v
 			  end,
 			  order = function()
 				local o = { "glowey", "game" }
 				if lib.impl.Polestar() then o[3] = "polestar" end
+				lib.impl.LookChoices(nil, o)
 				return o
 			  end,
 			  get = function() return lib.impl.Look() end, set = function(v) lib.impl.SetGeneral("look", v) end,
@@ -3286,8 +3497,9 @@ lib.impl = (function()
 				table.sort(order, function(a, b) return tostring(values[a]) < tostring(values[b]) end)
 			end
 			local font = type(item.fontOf) == "function" and cur ~= nil and Value(item.fontOf, cur) or nil
+			local flags = type(font) == "string" and "" or I.FontFlags()
 			font = type(font) == "string" and font or A.Font()
-			f.button.text:SetFont(font, SIZES.body, "")
+			f.button.text:SetFont(font, SIZES.body, flags)
 			-- (As wide as its longest choice needs, the arrow's room included, never under 200 nor over
 			-- most of the row: no choice is cut, on the button or in its menu. Measured again only when
 			-- the choices or the font change: kept per values table, with the choices' words and the
@@ -3420,7 +3632,7 @@ lib.impl = (function()
 		head:SetPoint("TOPLEFT", 0, 0)
 		head:SetWidth(ctx.width)
 		head.head:SetText(rec and (Title(rec) .. " - " .. tostring(Value(page.label) or page.id)) or T("General"))
-		head.head:SetFont(A.Font(), SIZES.title, "")
+		head.head:SetFont(A.Font(), SIZES.title, I.FontFlags())
 		Ink(head.head, "TITLE")
 		local pdesc = Value(page.desc)
 		head.desc:SetPoint("TOPLEFT", 0, -26)
@@ -3435,7 +3647,7 @@ lib.impl = (function()
 					local g = Take("group", MAKE.group)
 					g:SetPoint("TOPLEFT", 0, -y)
 					g:SetWidth(ctx.width)
-					g.head:SetFont(A.Font(), SIZES.head, "")
+					g.head:SetFont(A.Font(), SIZES.head, I.FontFlags())
 					g.head:SetText(T(glabel))
 					g.head:SetTextColor(A.Accent())
 					local gd = Value(group.desc)
@@ -4042,6 +4254,9 @@ lib.impl = (function()
 	--   Host.Outset(frame)                    left, right, top, bottom: how far a titled window's
 	--                                         Blizzard Style frame reaches past its edges (0s when not drawn)
 	function H.Blizzard(host) return host.standalone and I.Blizzard() or false end
+	-- The look the windows are drawn in (MINOR 20): glowey, game, polestar or a registered look's
+	-- key; nil with Daylight UI (its own look applies).
+	function H.Look(host) return host.standalone and I.Look() or nil end
 	function H.Chrome(host, frame, opts)
 		if not host.standalone then return false end
 		return I.Chrome(frame, opts)
@@ -4929,6 +5144,10 @@ lib.impl = (function()
 			for word in pairs(S.commands) do Safe(I.OwnSlash, word) end
 			I.PlaceAll()
 			if S.anyStandalone then
+				-- (Registered looks, MINOR 20: one picked once if it asks to be, before the plugins'
+				-- Login draws anything; their changes heard, as Polestar's below.)
+				Safe(I.PreferLooks)
+				Safe(I.HookLooks)
 				I.Fire("Login")
 				-- (The shells made as the files loaded, drawn again in the look saved, and the inks.)
 				I.RepaintAll()
@@ -5023,6 +5242,19 @@ end)()
 lib.API = lib.API or setmetatable({ major = 1, standalone = true }, { __index = function(_, k)
 	return lib.impl.api[k]
 end })
+-- Looks another addon brings (MINOR 20, I.RegisterLook): through the newest copy at each call.
+--   GloweyHost.RegisterLook(key, label, provider, opts) -> true when registered
+--   GloweyHost.LookActive(key) -> true while the standalone windows are drawn in that look
+lib.RegisterLook = lib.RegisterLook or function(...)
+	local f = lib.impl.RegisterLook
+	if type(f) ~= "function" then return false end
+	return f(...)
+end
+lib.LookActive = lib.LookActive or function(key)
+	local f = lib.impl.LookActive
+	if type(f) ~= "function" then return false end
+	return f(key)
+end
 end
 
 lib.impl.Attach(ADDON, ns)
