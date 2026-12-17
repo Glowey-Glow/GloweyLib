@@ -5,9 +5,11 @@
 -- plugins with news heard within WAIT seconds, each named with its new version and yours, in the
 -- library's own words: I.TEXT); hearing an older one, it answers with its
 -- own a moment later, so the news gets round. MINOR 3: the line's words cut to the facts ("Newer
--- version: ..."). "Tell Me When a Newer Version Is Out" (on the
--- plugin's first options page: ns.UpdateGroup()) turns it off: then nothing is sent or heard. The
--- switch is the plugin's own saved variables, <Addon>DB.updateCheck (false = off).
+-- version: ..."). "Newer Version Alert" (on the plugin's first options page: ns.UpdateGroup(); MINOR
+-- 5: its label and description are the library's own words, I.TEXT NEWER / NEWER_DESC, no longer
+-- the plugins' locale lines "Tell Me When a Newer Version Is Out" and "Your copy tells...") turns it
+-- off: then nothing is sent or heard. The switch is the plugin's own saved variables,
+-- <Addon>DB.updateCheck (false = off), the key unchanged.
 -- A copy run from its source folder (its version still "@project-version@") stays quiet.
 -- MINOR 4: "Wait for Two Players" (the same group, default off: <Addon>DB.updateTwo == true = on)
 -- names a newer version only once two different players have sent one at least that new: the
@@ -31,7 +33,7 @@
 -- luacheck: read globals IsInRaid IsInGroup IsInGuild InCombatLockdown GetTime C_Timer CreateFrame
 
 local ADDON, ns = ...
-local MINOR = 4
+local MINOR = 5
 
 local lib = _G.GloweyUpdate
 if type(lib) ~= "table" then
@@ -116,10 +118,13 @@ lib.impl = (function()
 	function I.Group(addon, pns)
 		local L = Words(pns)
 		return { label = L["Updates"], items = {
-			{ type = "toggle", label = L["Tell Me When a Newer Version Is Out"],
-			  desc = L["Your copy tells others in your guild and group which version it is, and you hear about a newer one (once a session). Off: nothing is sent or heard."],
+			{ type = "toggle", label = I.T("NEWER"), desc = I.T("NEWER_DESC"),
 			  get = function() return I.On(addon) end,
-			  set = function(v) DB(addon).updateCheck = v and nil or false end },
+			  -- (MINOR 5: on again clears the key; "v and nil or false" was always false, so the switch
+			  -- once off could never be turned on.)
+			  set = function(v)
+				  if v then DB(addon).updateCheck = nil else DB(addon).updateCheck = false end
+			  end },
 			{ type = "toggle", label = I.T("TWO"), desc = I.T("TWO_DESC"),
 			  get = function() return I.Two(addon) end,
 			  set = function(v) DB(addon).updateTwo = v and true or nil end,
@@ -177,31 +182,38 @@ lib.impl = (function()
 		enUS = { ONE = "Newer version: %s. Update in CurseForge or WowUp.",
 			MANY = "Newer versions: %s. Update in CurseForge or WowUp.",
 			EACH = "%s %s (you have %s)", SEP = ", ",
-			TWO = "Wait for Two Players", TWO_DESC = "Tells of a newer version only once two different players have it." },
+			TWO = "Wait for Two Players", TWO_DESC = "Tells of a newer version only once two different players have it.",
+			NEWER = "Newer Version Alert", NEWER_DESC = "Shares the version with guild and group and names a newer one, once a session. Off: nothing is sent or heard." },
 		deDE = { ONE = "Neuere Version: %s. Aktualisieren über CurseForge oder WowUp.",
 			MANY = "Neuere Versionen: %s. Aktualisieren über CurseForge oder WowUp.",
 			EACH = "%s %s (du hast %s)", SEP = ", ",
-			TWO = "Auf zwei Spieler warten", TWO_DESC = "Meldet eine neuere Version erst, wenn zwei verschiedene Spieler sie haben." },
+			TWO = "Auf zwei Spieler warten", TWO_DESC = "Meldet eine neuere Version erst, wenn zwei verschiedene Spieler sie haben.",
+			NEWER = "Hinweis auf neuere Version", NEWER_DESC = "Teilt Gilde und Gruppe die Version mit und meldet eine neuere, einmal pro Sitzung. Aus: nichts wird gesendet oder empfangen." },
 		esES = { ONE = "Versión más nueva: %s. Actualiza con CurseForge o WowUp.",
 			MANY = "Versiones más nuevas: %s. Actualiza con CurseForge o WowUp.",
 			EACH = "%s %s (tienes %s)", SEP = ", ",
-			TWO = "Esperar a dos jugadores", TWO_DESC = "Avisa de una versión nueva solo cuando dos jugadores distintos la tienen." },
+			TWO = "Esperar a dos jugadores", TWO_DESC = "Avisa de una versión nueva solo cuando dos jugadores distintos la tienen.",
+			NEWER = "Aviso de versión nueva", NEWER_DESC = "Comparte la versión con la hermandad y el grupo y avisa de una más nueva, una vez por sesión. Desactivado: no se envía ni se recibe nada." },
 		frFR = { ONE = "Nouvelle version : %s. Mettez à jour via CurseForge ou WowUp.",
 			MANY = "Nouvelles versions : %s. Mettez à jour via CurseForge ou WowUp.",
 			EACH = "%s %s (vous avez %s)", SEP = ", ",
-			TWO = "Attendre deux joueurs", TWO_DESC = "Signale une nouvelle version seulement quand deux joueurs différents l'ont." },
+			TWO = "Attendre deux joueurs", TWO_DESC = "Signale une nouvelle version seulement quand deux joueurs différents l'ont.",
+			NEWER = "Alerte de nouvelle version", NEWER_DESC = "Partage la version avec la guilde et le groupe et signale une version plus récente, une fois par session. Désactivé : rien n'est envoyé ni reçu." },
 		koKR = { ONE = "새 버전: %s. CurseForge 또는 WowUp으로 업데이트하세요.",
 			MANY = "새 버전들: %s. CurseForge 또는 WowUp으로 업데이트하세요.",
 			EACH = "%s %s (현재 %s)", SEP = ", ",
-			TWO = "플레이어 두 명 확인", TWO_DESC = "서로 다른 플레이어 두 명이 새 버전을 가졌을 때만 알립니다." },
+			TWO = "플레이어 두 명 확인", TWO_DESC = "서로 다른 플레이어 두 명이 새 버전을 가졌을 때만 알립니다.",
+			NEWER = "새 버전 알림", NEWER_DESC = "길드와 파티에 버전을 공유하고, 더 새로운 버전을 세션당 한 번 알립니다. 끄면 아무것도 보내거나 받지 않습니다." },
 		ruRU = { ONE = "Новая версия: %s. Обновите через CurseForge или WowUp.",
 			MANY = "Новые версии: %s. Обновите через CurseForge или WowUp.",
 			EACH = "%s %s (у вас %s)", SEP = ", ",
-			TWO = "Ждать двух игроков", TWO_DESC = "Сообщает о новой версии, только когда она есть у двух разных игроков." },
+			TWO = "Ждать двух игроков", TWO_DESC = "Сообщает о новой версии, только когда она есть у двух разных игроков.",
+			NEWER = "Оповещение о новой версии", NEWER_DESC = "Сообщает версию гильдии и группе и называет более новую, раз за сеанс. Выкл.: ничего не отправляется и не принимается." },
 		zhCN = { ONE = "新版本：%s。请通过CurseForge或WowUp更新。",
 			MANY = "多个新版本：%s。请通过CurseForge或WowUp更新。",
 			EACH = "%s %s（你的是 %s）", SEP = "，",
-			TWO = "等待两名玩家", TWO_DESC = "仅当两名不同的玩家都有新版本时才提示。" },
+			TWO = "等待两名玩家", TWO_DESC = "仅当两名不同的玩家都有新版本时才提示。",
+			NEWER = "新版本提醒", NEWER_DESC = "向公会和队伍共享版本，每次会话提示一次更新的版本。关闭：不发送也不接收任何内容。" },
 	}
 
 	-- The language: the first plugin's pick (ns.LOCALE: Daylight UI's, else the standalone
