@@ -3448,12 +3448,259 @@ RunTimers(12)
 ok(not (Note() and Note():IsShown()), "the note waits while another plugin's guide is up")
 eq(TestAddonDB.guide.newsSeen, "1.0.0", "newsSeen not set while waiting")
 DaylightGuides.Other = nil
-RunTimers(6)
+-- (MINOR 7: an older copy's guide tells nobody; the player's click that closed it is the moment.)
+Fire("GLOBAL_MOUSE_UP", "LeftButton")
+RunTimers(0.1)
 ok(Note() and Note():IsShown(), "then shows")
 DaylightGuides.Other = true
 Click(Note().main)
 eq(ns.Guide.Running(), false, "Start Tour refused while another guide is up")
 DaylightGuides.Other = nil
+""")
+    return s
+
+
+# Guide MINOR 7: no polling. Each wait is asked once, then again only at a moment what held it can
+# have gone; nothing re-asks on a timer; nothing listens once nothing waits.
+COUNT_TIMERS = r"""
+TIMERS = 0
+local after = C_Timer.After
+C_Timer.After = function(...) TIMERS = TIMERS + 1 return after(...) end
+"""
+
+
+@case
+def Guide_offer_waits_without_polling():
+    # A first-time tour offered while the What's New note is up: no timer while held (the old code
+    # asked every 2 s), and it starts a frame after the note goes (not at the next 2 s retry).
+    s = State()
+    s.run(FIGHT_SETUP)
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(NEWS_SETUP + r"""
+local ns = NS_TestAddon
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(5)
+ok(Note() and Note():IsShown(), "the What's New note is up")
+local base = Registered("PLAYER_REGEN_ENABLED")
+""" + COUNT_TIMERS + r"""
+ns.Guide.Offer("main")
+RunTimers(30)
+eq(ns.Guide.Running(), false, "held while the note is up")
+ok(TIMERS <= 1, "asked once, then no timer while held (timers: " .. TIMERS .. ")")
+eq(Registered("GLOBAL_MOUSE_UP"), 0, "no click watch: only this plugin's own guide holds it")
+Click(Note().other)
+RunTimers(0.1)
+ok(ns.Guide.Running(), "the tour starts a frame after the note goes")
+ns.Guide.Skip()
+RunTimers(5)
+eq(Registered("PLAYER_REGEN_ENABLED"), base, "nothing listens once nothing waits")
+-- A fight: the tour waits for its end, then starts at once.
+TestAddonDB.guide.tours.main = nil
+FIGHT = true
+ns.Guide.Offer("main")
+RunTimers(10)
+eq(ns.Guide.Running(), false, "not in a fight")
+FIGHT = false
+Fire("PLAYER_REGEN_ENABLED")
+RunTimers(0.1)
+ok(ns.Guide.Running(), "the fight's end: it starts")
+ns.Guide.Skip()
+RunTimers(5)
+""")
+    return s
+
+
+@case
+def Guide_offer_time_limit_and_older_guides():
+    # Held by an older copy's guide (it tells nobody): the next mouse click is the moment, heard only
+    # while such a guide holds the flag. After 60 s the offer gives up, as the old 30 x 2 s did.
+    s = State()
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(NEWS_SETUP + r"""
+local ns = NS_TestAddon
+TestAddonDB.guide.newsSeen = "2.0.0"
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(5)
+DaylightGuides.Old = true
+ns.Guide.Offer("main")
+RunTimers(1)
+eq(Registered("GLOBAL_MOUSE_UP"), 1, "an older copy's guide holds the flag: a click is heard")
+Fire("GLOBAL_MOUSE_UP", "LeftButton")
+RunTimers(0.1)
+eq(ns.Guide.Running(), false, "a click with the older guide still up: still held")
+DaylightGuides.Old = nil
+Fire("GLOBAL_MOUSE_UP", "LeftButton")
+RunTimers(0.1)
+ok(ns.Guide.Running(), "the click that closed it: the tour starts")
+ns.Guide.Skip()
+RunTimers(5)
+eq(Registered("GLOBAL_MOUSE_UP"), 0, "no click watch once nothing waits")
+TestAddonDB.guide.tours.main = nil
+DaylightGuides.Old = true
+ns.Guide.Offer("main")
+RunTimers(61)
+DaylightGuides.Old = nil
+Fire("GLOBAL_MOUSE_UP", "LeftButton")
+RunTimers(0.1)
+eq(ns.Guide.Running(), false, "after 60 s it gave up")
+eq(Registered("GLOBAL_MOUSE_UP"), 0, "and listens no more")
+-- A fork that tells (GloweyGuide.state.heard): no click watch; its Freed() is the moment.
+TestAddonDB.guide.tours.main = nil
+GloweyGuide.state.heard.Fork = true
+DaylightGuides.Fork = true
+ns.Guide.Offer("main")
+RunTimers(1)
+eq(Registered("GLOBAL_MOUSE_UP"), 0, "a fork that tells: no click watch")
+DaylightGuides.Fork = nil
+GloweyGuide.impl.Freed()
+RunTimers(0.1)
+ok(ns.Guide.Running(), "the fork's Freed(): the tour starts")
+ns.Guide.Skip()
+RunTimers(5)
+""")
+    return s
+
+
+@case
+def Guide_greet_waits_on_daylight_setup():
+    # The What's New note at login waits behind Daylight UI's setup guide: no timer while it is up
+    # (the old code asked every 5 s), shown a frame after the window hides (its OnHide, hooked).
+    s = State()
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(r"""
+INSTALLER = CreateFrame("Frame", "DaylightUIInstaller", UIParent)
+INSTALLER:SetAlpha(1)
+INSTALLER:Show()
+""" + NEWS_SETUP + COUNT_TIMERS + r"""
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(5)
+local before = TIMERS
+RunTimers(60)
+ok(not (Note() and Note():IsShown()), "held behind Daylight UI's setup guide")
+eq(TIMERS - before, 0, "no timer while held")
+INSTALLER:Hide()
+local hide = INSTALLER:GetScript("OnHide")
+if hide then hide(INSTALLER) end
+RunTimers(0.1)
+ok(Note() and Note():IsShown(), "shown a frame after the setup guide hides")
+eq(TestAddonDB.guide.newsSeen, "2.0.0", "newsSeen set as it shows")
+""")
+    return s
+
+
+@case
+def Guide_greet_waits_on_another_plugin():
+    # Another plugin's guide (this MINOR) has its note up: ours waits, hears no clicks, and shows a
+    # frame after that note goes.
+    s = State()
+    s.load("Host.lua", "OtherAddon")
+    s.load("Guide.lua", "OtherAddon")
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(NEWS_SETUP + r"""
+local other = NS_OtherAddon
+OtherAddonDB = { guide = { welcomed = true, tours = {} } }
+other.Guide.Setup({ name = "Other", db = function() return OtherAddonDB end })
+Fire("ADDON_LOADED", "OtherAddon")
+ok(other.Guide.Note("Question", "Body.", { "Yes", function() end }), "the other plugin's note is up")
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(30)
+local function Shown(title)
+	local f = FindFrame(function(f) return rawget(f, "main") and rawget(f, "title") and f:IsShown() and f.title:GetText() == title end)
+	return f
+end
+ok(not Shown("What's New in Test"), "ours waits")
+eq(Registered("GLOBAL_MOUSE_UP"), 0, "a guide of this MINOR tells: no click watch")
+local q = Shown("Question")
+ok(q, "the other note")
+if not q then return end
+Click(q.main)
+RunTimers(0.1)
+ok(Shown("What's New in Test"), "ours shows a frame after the other goes")
+""")
+    return s
+
+
+@case
+def Guide_welcome_without_list():
+    # spec.showTakes = false: the welcome is the intro alone; left out, the list as before.
+    s = State()
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(NEWS_SETUP + r"""
+local ns = NS_TestAddon
+local function Body(show)
+	ns.Guide.Setup({ name = "Test", db = function() return TestAddonDB end, intro = "One line.",
+		takes = function() return { "A thing it takes." } end, showTakes = show })
+	ns.Guide.Welcome()
+	local n = Note()
+	local b = n and n.body:GetText() or ""
+	if n then n:Hide() end
+	return b
+end
+eq(Body(false), "One line.", "showTakes = false: the intro alone")
+local b = Body(nil)
+ok(b:find("A thing it takes.", 1, true) and b:find("What It Takes Over", 1, true), "left out: the list as before (" .. b .. ")")
+""")
+    return s
+
+
+@case
+def Guide_wait_cancel():
+    # impl.Wait returns the wait; impl.Cancel drops it: asked no more, and with none left nothing
+    # listens (PLAYER_REGEN_ENABLED, GLOBAL_MOUSE_UP let go), also from inside a wake.
+    s = State()
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(r"""
+local impl = GloweyGuide.impl
+local base = Registered("PLAYER_REGEN_ENABLED")
+local asked = 0
+DaylightGuides = { Old = true }
+local w = impl.Wait(function() asked = asked + 1 return false end, 600)
+eq(type(w), "table", "Wait returns the wait")
+eq(type(impl.Cancel), "function", "impl.Cancel exists")
+if type(w) ~= "table" or type(impl.Cancel) ~= "function" then return end
+eq(Registered("PLAYER_REGEN_ENABLED"), base + 1, "a wait: the fight's end is heard")
+eq(Registered("GLOBAL_MOUSE_UP"), 1, "an older guide holds the flag: a click is heard")
+impl.Cancel(w)
+eq(Registered("PLAYER_REGEN_ENABLED"), base, "cancelled, none left: the fight's end let go")
+eq(Registered("GLOBAL_MOUSE_UP"), 0, "and the click let go")
+Fire("PLAYER_REGEN_ENABLED")
+RunTimers(0.1)
+eq(asked, 0, "a cancelled wait is asked no more")
+impl.Cancel(w)
+impl.Cancel(nil)
+-- Two waits: one cancelled, the other still heard and asked.
+local a, b = 0, 0
+local wa = impl.Wait(function() a = a + 1 return false end, 600)
+local wb = impl.Wait(function() b = b + 1 return false end, 600)
+impl.Cancel(wa)
+eq(Registered("PLAYER_REGEN_ENABLED"), base + 1, "one wait left: still heard")
+Fire("PLAYER_REGEN_ENABLED")
+RunTimers(0.1)
+eq(a, 0, "the cancelled one not asked")
+eq(b, 1, "the other asked")
+-- Cancelled from inside a wake (by an earlier try): not asked, not kept.
+local c = 0
+local wc
+impl.Wait(function() impl.Cancel(wb) impl.Cancel(wc) return true end, 600)
+wc = impl.Wait(function() c = c + 1 return false end, 600)
+Fire("PLAYER_REGEN_ENABLED")
+RunTimers(0.1)
+eq(c, 0, "cancelled inside the wake: not asked")
+eq(b, 2, "the other, asked before the cancel in that wake, kept no more")
+eq(#GloweyGuide.state.waits, 0, "nothing kept")
+eq(Registered("PLAYER_REGEN_ENABLED"), base, "nothing listens")
+eq(Registered("GLOBAL_MOUSE_UP"), 0, "no click watch")
+DaylightGuides = {}
 """)
     return s
 
@@ -3664,6 +3911,17 @@ eq(#g.items, 2, "the Updates group holds the new switch")
 local two = g.items[2] or {}
 eq(two.type, "toggle", "a toggle")
 eq(two.label, "Wait for Two Players", "its label")
+local main = g.items[1] or {}
+eq(main.label, "Newer Version Alert", "MINOR 5: the main switch's label")
+eq(main.desc, "Shares the version with guild and group and names a newer one, once a session. Off: nothing is sent or heard.", "its description")
+ok(not ((main.desc or "") .. " " .. (main.label or "")):lower():find("%f[%a]you"), "no you/your")
+eq(main.get and main.get(), true, "on by default")
+main.set(false)
+eq(PluginADB and PluginADB.updateCheck, false, "the same saved key, updateCheck")
+main.set(true)
+NS_PluginA.LOCALE = "deDE"
+eq(NS_PluginA.UpdateGroup().items[1].label, "Hinweis auf neuere Version", "in the plugin's language")
+NS_PluginA.LOCALE = nil
 eq(two.get and two.get(), false, "off by default")
 eq(two.disabled and two.disabled(), false, "usable while updates are on")
 Fire("CHAT_MSG_ADDON", S.addons.PluginA.prefix, "V\t1.2.0", "GUILD", "Ann")
