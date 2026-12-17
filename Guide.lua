@@ -155,6 +155,9 @@ lib.impl = (function()
 	-- ---------------------------------------------------------------------------------------------
 	SS.waits = SS.waits or {}
 	SS.hooked = SS.hooked or {}
+	-- (A guide of its own that calls _G.GloweyGuide.impl.Freed() as its flag clears, such as Glowey's
+	-- Recipes' fork, sets GloweyGuide.state.heard[addon] = true: no click watch for it.)
+	SS.heard = SS.heard or {}
 	local DUI_WINDOWS = { "DaylightUIInstaller", "DaylightUITour", "DaylightUITourAsk" }
 
 	local function Waiter()
@@ -173,7 +176,7 @@ lib.impl = (function()
 		if type(busy) ~= "table" then return false end
 		for name, on in pairs(busy) do
 			if on then
-				local heard = false
+				local heard = SS.heard[name] == true
 				for _, g in ipairs(SS.guides) do
 					if g.addon == name and g.wakes then heard = true break end
 				end

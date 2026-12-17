@@ -3434,6 +3434,19 @@ Fire("GLOBAL_MOUSE_UP", "LeftButton")
 RunTimers(0.1)
 eq(ns.Guide.Running(), false, "after 60 s it gave up")
 eq(Registered("GLOBAL_MOUSE_UP"), 0, "and listens no more")
+-- A fork that tells (GloweyGuide.state.heard): no click watch; its Freed() is the moment.
+TestAddonDB.guide.tours.main = nil
+GloweyGuide.state.heard.Fork = true
+DaylightGuides.Fork = true
+ns.Guide.Offer("main")
+RunTimers(1)
+eq(Registered("GLOBAL_MOUSE_UP"), 0, "a fork that tells: no click watch")
+DaylightGuides.Fork = nil
+GloweyGuide.impl.Freed()
+RunTimers(0.1)
+ok(ns.Guide.Running(), "the fork's Freed(): the tour starts")
+ns.Guide.Skip()
+RunTimers(5)
 """)
     return s
 
