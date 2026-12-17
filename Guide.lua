@@ -64,7 +64,8 @@
 -- only while an older copy's guide (which tells nobody) holds the flag, the next mouse click
 -- (GLOBAL_MOUSE_UP). Each keeps its old time limit (60 s, 10 min, 10 min): asked after it, it
 -- gives up as before. spec.showTakes = false: the welcome is the intro alone, without the
--- "What it takes over" list.
+-- "What it takes over" list. I.Wait returns the wait; I.Cancel(wait) drops it (a guide of its own
+-- whose waits are done), and once none is left nothing listens.
 --
 -- What's New tour (MINOR 4). A news entry may carry a tour of what it adds:
 --   spec.news = { { version = "1.5.0", lines = { ... },
@@ -152,6 +153,8 @@ lib.impl = (function()
 	--                                        Recipes' own fork) holds _G.DaylightGuides
 	-- Every moment is a frame later (C_Timer.After(0): a note's button that starts a tour has set
 	-- it up by then), one at a time. Nothing listens while nothing waits.
+	-- I.Wait returns the wait (a table); I.Cancel(wait) drops it before its time (asked no more, also
+	-- inside a wake already running), and with no wait left the events are let go.
 	-- ---------------------------------------------------------------------------------------------
 	SS.waits = SS.waits or {}
 	SS.hooked = SS.hooked or {}
@@ -214,11 +217,11 @@ lib.impl = (function()
 		-- (A try that frees a flag and still waits wakes nothing more: no wake every frame.)
 		SS.waking = true
 		for _, w in ipairs(list) do
-			if now <= w.till then
+			if now <= w.till and not w.cancelled then
 				local ok, done = pcall(w.try)
 				if not ok then
 					if geterrorhandler then geterrorhandler()(done) end
-				elseif not done then
+				elseif not done and not w.cancelled then
 					SS.waits[#SS.waits + 1] = w
 				end
 			end
@@ -235,8 +238,21 @@ lib.impl = (function()
 	end
 
 	function I.Wait(try, seconds)
-		SS.waits[#SS.waits + 1] = { try = try, till = GetTime() + (seconds or 0) }
+		local w = { try = try, till = GetTime() + (seconds or 0) }
+		SS.waits[#SS.waits + 1] = w
 		lib.impl.Arm()
+		return w
+	end
+
+	-- A wait no longer wanted: asked no more; nothing left waiting, nothing listens.
+	function I.Cancel(w)
+		if type(w) ~= "table" then return end
+		w.cancelled = true
+		for i = #SS.waits, 1, -1 do
+			if SS.waits[i] == w then table.remove(SS.waits, i) end
+		end
+		-- (Inside a wake, Wake arms once at its end.)
+		if not SS.waking then lib.impl.Arm() end
 	end
 
 	-- A plugin's guide hears the events from now on (once, however often Setup is called).

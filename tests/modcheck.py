@@ -3538,6 +3538,59 @@ ok(b:find("A thing it takes.", 1, true) and b:find("What It Takes Over", 1, true
     return s
 
 
+@case
+def Guide_wait_cancel():
+    # impl.Wait returns the wait; impl.Cancel drops it: asked no more, and with none left nothing
+    # listens (PLAYER_REGEN_ENABLED, GLOBAL_MOUSE_UP let go), also from inside a wake.
+    s = State()
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(r"""
+local impl = GloweyGuide.impl
+local base = Registered("PLAYER_REGEN_ENABLED")
+local asked = 0
+DaylightGuides = { Old = true }
+local w = impl.Wait(function() asked = asked + 1 return false end, 600)
+eq(type(w), "table", "Wait returns the wait")
+eq(type(impl.Cancel), "function", "impl.Cancel exists")
+if type(w) ~= "table" or type(impl.Cancel) ~= "function" then return end
+eq(Registered("PLAYER_REGEN_ENABLED"), base + 1, "a wait: the fight's end is heard")
+eq(Registered("GLOBAL_MOUSE_UP"), 1, "an older guide holds the flag: a click is heard")
+impl.Cancel(w)
+eq(Registered("PLAYER_REGEN_ENABLED"), base, "cancelled, none left: the fight's end let go")
+eq(Registered("GLOBAL_MOUSE_UP"), 0, "and the click let go")
+Fire("PLAYER_REGEN_ENABLED")
+RunTimers(0.1)
+eq(asked, 0, "a cancelled wait is asked no more")
+impl.Cancel(w)
+impl.Cancel(nil)
+-- Two waits: one cancelled, the other still heard and asked.
+local a, b = 0, 0
+local wa = impl.Wait(function() a = a + 1 return false end, 600)
+local wb = impl.Wait(function() b = b + 1 return false end, 600)
+impl.Cancel(wa)
+eq(Registered("PLAYER_REGEN_ENABLED"), base + 1, "one wait left: still heard")
+Fire("PLAYER_REGEN_ENABLED")
+RunTimers(0.1)
+eq(a, 0, "the cancelled one not asked")
+eq(b, 1, "the other asked")
+-- Cancelled from inside a wake (by an earlier try): not asked, not kept.
+local c = 0
+local wc
+impl.Wait(function() impl.Cancel(wb) impl.Cancel(wc) return true end, 600)
+wc = impl.Wait(function() c = c + 1 return false end, 600)
+Fire("PLAYER_REGEN_ENABLED")
+RunTimers(0.1)
+eq(c, 0, "cancelled inside the wake: not asked")
+eq(b, 2, "the other, asked before the cancel in that wake, kept no more")
+eq(#GloweyGuide.state.waits, 0, "nothing kept")
+eq(Registered("PLAYER_REGEN_ENABLED"), base, "nothing listens")
+eq(Registered("GLOBAL_MOUSE_UP"), 0, "no click watch")
+DaylightGuides = {}
+""")
+    return s
+
+
 # A stand-in for Daylight UI's options window as its real code behaves (Options/Panel.lua: Show,
 # Toggle, IsShown; Motion.lua: Vanish fades it out, the window stays shown at full alpha until the
 # fade ends, and IsShown says closed from the fade's start; Show stops the fade). The fade here never
