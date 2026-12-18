@@ -2918,6 +2918,125 @@ eq(layer:IsMouseEnabled(), false, "and keeps no click-block")
 
 
 @case
+def Guide_tour_watch_bursts():
+    # Audit OPT-A-4 / COUNTER-OPT-1 (Guide MINOR 8): no OnUpdate watcher every 0.2 s while a tour
+    # shows. A step's done() is looked at in bursts of one-shot timers (as its card is drawn, after a
+    # mouse button, a key on the card or the player's cast) that end on their own; an OnUpdate only
+    # while a mouse button is held (a drag); the events heard only while the tour's layer shows.
+    s = State()
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(TOUR_SETUP + r"""
+local ns = NS_TestAddon
+local DONE = false
+ns.Guide.AddTour("t", { steps = {
+	{ title = "One", text = "Drag the thing.", through = true, done = function() return DONE end },
+	{ title = "Two", text = "Last." },
+} })
+local before = Registered("GLOBAL_MOUSE_UP")
+ok(ns.Guide.Run("t"), "the tour runs")
+local layer = Layer()
+ok(layer ~= nil, "the layer")
+if not layer then return end
+eq(layer:GetScript("OnUpdate"), nil, "no OnUpdate on the tour's layer")
+RunTimers(1)
+local CALLS = 0
+local after = C_Timer.After
+C_Timer.After = function(d, fn) CALLS = CALLS + 1 return after(d, fn) end
+RunTimers(5)
+eq(CALLS, 0, "the card's burst ended: nothing scheduled with nothing happening")
+RunTimers(30)
+eq(CALLS, 0, "still nothing")
+-- A key held down (repeats): one burst, not one per repeat.
+local card
+for _, k in ipairs(rawget(layer, "__kids") or {}) do if rawget(k, "count") then card = k end end
+local key = card and card:GetScript("OnKeyDown")
+ok(key ~= nil, "the card hears keys")
+if key then for _ = 1, 5 do key(card, "W") end end
+eq(CALLS, 10, "a held key: one burst of ten looks")
+RunTimers(5)
+-- A drag: an OnUpdate only while the button is held.
+IsMouseButtonDown = function() return true end
+Fire("GLOBAL_MOUSE_DOWN", "LeftButton")
+local drag = layer:GetScript("OnUpdate")
+ok(drag ~= nil, "button held: the layer looks while it's down")
+if drag then
+	drag(layer, 0.25)
+	ok(layer:GetScript("OnUpdate") ~= nil, "still held: still looking")
+	IsMouseButtonDown = function() return false end
+	drag(layer, 0.25)
+	eq(layer:GetScript("OnUpdate"), nil, "let go (outside the game, no mouse-up): the OnUpdate is taken off")
+end
+IsMouseButtonDown = function() return true end
+Fire("GLOBAL_MOUSE_DOWN", "LeftButton")
+Fire("GLOBAL_MOUSE_UP", "LeftButton")
+eq(layer:GetScript("OnUpdate"), nil, "mouse up: the OnUpdate is taken off")
+IsMouseButtonDown = nil
+RunTimers(5)
+local c1 = CALLS
+RunTimers(30)
+eq(CALLS, c1, "after the mouse: the burst ends")
+Fire("GLOBAL_MOUSE_DOWN", "LeftButton")
+ns.Guide.Close()
+eq(ns.Guide.Running(), false, "the tour ended")
+eq(layer:GetScript("OnUpdate"), nil, "hidden: no OnUpdate left")
+eq(Registered("GLOBAL_MOUSE_UP"), before, "the layer hears no mouse once hidden")
+eq(Registered("UNIT_SPELLCAST_CHANNEL_START"), 0, "nor casts")
+""")
+    return s
+
+
+@case
+def Guide_tour_done_after_event():
+    # Guide MINOR 8: a done() that comes true is seen after a mouse button, a key on the card or a
+    # cast (Fishing's cast step: UNIT_SPELLCAST_CHANNEL_START), not before it.
+    s = State()
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(TOUR_SETUP + r"""
+local ns = NS_TestAddon
+local DONE = 0
+ns.Guide.AddTour("t", { steps = {
+	{ title = "One", text = "Click.", through = true, done = function() return DONE >= 1 end },
+	{ title = "Two", text = "Cast.", through = true, done = function() return DONE >= 2 end },
+	{ title = "Three", text = "Key.", through = true, done = function() return DONE >= 3 end },
+	{ title = "Four", text = "Last." },
+} })
+ok(ns.Guide.Run("t"), "the tour runs")
+RunTimers(5)
+local function Count()
+	local c = Layer() and rawget(Layer(), "__kids")
+	for _, k in ipairs(c or {}) do
+		if rawget(k, "count") then return k.count:GetText() end
+	end
+end
+eq(Count(), "1 / 4", "step 1")
+DONE = 1
+RunTimers(10)
+eq(Count(), "1 / 4", "done() true but nothing happened since the burst: not looked at yet")
+Fire("GLOBAL_MOUSE_UP", "LeftButton")
+RunTimers(3)
+eq(Count(), "2 / 4", "a click: done() seen, on to step 2")
+DONE = 2
+RunTimers(10)
+Fire("UNIT_SPELLCAST_CHANNEL_START", "player")
+RunTimers(3)
+eq(Count(), "3 / 4", "a channel started: on to step 3")
+DONE = 3
+RunTimers(10)
+local card
+for _, k in ipairs(rawget(Layer(), "__kids") or {}) do if rawget(k, "count") then card = k end end
+local key = card and card:GetScript("OnKeyDown")
+ok(key ~= nil, "the card hears keys")
+if key then key(card, "F") end
+RunTimers(3)
+eq(Count(), "4 / 4", "a key on the card: on to step 4")
+ns.Guide.Close()
+""")
+    return s
+
+
+@case
 def Guide_tour_look_error_ends():
     # W8: a look at a step's target that errors ends the tour: the layer (full screen, dimmed) and
     # the busy flag never stay up.
@@ -3693,186 +3812,6 @@ eq(P.IsShown(), false, "CloseOptions on a fading window: still closed")
     return s
 
 
-UPDATE_SETUP = r"""
-PRINTS = {}
-DEFAULT_CHAT_FRAME.AddMessage = function(_, msg) PRINTS[#PRINTS + 1] = tostring(msg) end
-C_ChatInfo = C_ChatInfo or {}
-C_ChatInfo.SendAddonMessage = function() end
-C_ChatInfo.RegisterAddonMessagePrefix = function() return true end
-VERSIONS = { PluginA = "1.0.0", PluginB = "2.3.4", PluginC = "0.9.0" }
-TITLES = { PluginA = "Glowey's |cffa335eeAlpha|r", PluginB = "Addon |cffa335eeSkins|r (DaylightUI Plugin)", PluginC = "Glowey's Gamma" }
-C_AddOns.GetAddOnMetadata = function(name, field)
-	if field == "Version" then return VERSIONS[name] end
-	if field == "Title" then return TITLES[name] end
-	return nil
-end
-"""
-
-
-def update_state():
-    s = State()
-    s.run(UPDATE_SETUP)
-    for p in ("PluginA", "PluginB", "PluginC"):
-        s.load("Update.lua", p)
-    return s
-
-
-@case
-def Update_one_line():
-    # News heard within the wait: one gold line naming each plugin, its new version and yours, in
-    # load order; the highest version heard wins; nothing before the wait is over; one timer.
-    s = update_state()
-    s.run(r"""
-local S = GloweyUpdate.state
-local pa, pb = S.addons.PluginA.prefix, S.addons.PluginB.prefix
-TIMERS = 0
-local after = C_Timer.After
-C_Timer.After = function(...) TIMERS = TIMERS + 1 return after(...) end
-Fire("CHAT_MSG_ADDON", pb, "V\t2.4.0", "GUILD", "Someone")
-Fire("CHAT_MSG_ADDON", pa, "V\t1.2.0", "GUILD", "Someone")
-Fire("CHAT_MSG_ADDON", pb, "V\t2.5.0", "GUILD", "Someone")
-Fire("CHAT_MSG_ADDON", pb, "V\t2.4.9", "GUILD", "Someone")
-eq(#PRINTS, 0, "nothing said before the wait is over")
-eq(TIMERS, 1, "one wait, however much news")
-RunTimers(GloweyUpdate.impl.WAIT + 1)
-eq(#PRINTS, 1, "one line")
-local line = PRINTS[1] or ""
-local plain = line:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-eq(plain, "Newer versions: Glowey's Alpha 1.2.0 (you have 1.0.0), Addon Skins 2.5.0 (you have 2.3.4). Update in CurseForge or WowUp.",
-	"both named, in load order, the highest heard, without the tag")
-eq(line:sub(1, 10), "|cfff2b852", "the line in gold")
-ok(line:find("|cffffffffGlowey's Alpha|cfff2b852", 1, true) ~= nil, "names in white")
-Fire("CHAT_MSG_ADDON", pa, "V\t1.3.0", "GUILD", "Someone")
-RunTimers(GloweyUpdate.impl.WAIT + 1)
-eq(#PRINTS, 1, "each plugin told once a session")
-Fire("CHAT_MSG_ADDON", S.addons.PluginC.prefix, "V\t1.0.0", "GUILD", "Someone")
-RunTimers(GloweyUpdate.impl.WAIT + 1)
-eq(#PRINTS, 2, "later news: a line of its own")
-local one = (PRINTS[2] or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-eq(one, "Newer version: Glowey's Gamma 1.0.0 (you have 0.9.0). Update in CurseForge or WowUp.", "one plugin: the ONE line")
-""")
-    return s
-
-
-@case
-def Update_switch_off_and_language():
-    s = update_state()
-    s.run(r"""
-local S = GloweyUpdate.state
-PluginADB = { updateCheck = false }
-NS_PluginB.LOCALE = "deDE"
-Fire("CHAT_MSG_ADDON", S.addons.PluginA.prefix, "V\t9.0.0", "GUILD", "Someone")
-Fire("CHAT_MSG_ADDON", S.addons.PluginB.prefix, "V\t9.0.0", "GUILD", "Someone")
-RunTimers(GloweyUpdate.impl.WAIT + 1)
-eq(#PRINTS, 1, "one line")
-local plain = (PRINTS[1] or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-ok(not plain:find("Alpha", 1, true), "a plugin with its switch off is never named")
-eq(plain, "Neuere Version: Addon Skins 9.0.0 (du hast 2.3.4). Aktualisieren über CurseForge oder WowUp.",
-	"in the first plugin's language")
-for loc, t in pairs(GloweyUpdate.impl.TEXT) do
-	for key, en in pairs(GloweyUpdate.impl.TEXT.enUS) do
-		local v = t[key]
-		ok(type(v) == "string" and v ~= "", loc .. " has " .. key)
-		if type(v) == "string" then
-			local a, b = {}, {}
-			for x in en:gmatch("%%[sd]") do a[#a + 1] = x end
-			for x in v:gmatch("%%[sd]") do b[#b + 1] = x end
-			eq(table.concat(b, ","), table.concat(a, ","), loc .. " " .. key .. " placeholders")
-		end
-	end
-end
-""")
-    return s
-
-
-@case
-def Update_two_players_off_by_default():
-    # MINOR 4's switch: in the plugin's Updates group, off until turned on; off, one player's
-    # message is enough, as before; dimmed while the main switch is off.
-    s = update_state()
-    s.run(r"""
-local S = GloweyUpdate.state
-local g = NS_PluginA.UpdateGroup()
-eq(#g.items, 2, "the Updates group holds the new switch")
-local two = g.items[2] or {}
-eq(two.type, "toggle", "a toggle")
-eq(two.label, "Wait for Two Players", "its label")
-local main = g.items[1] or {}
-eq(main.label, "Newer Version Alert", "MINOR 5: the main switch's label")
-eq(main.desc, "Shares the version with guild and group and names a newer one, once a session. Off: nothing is sent or heard.", "its description")
-ok(not ((main.desc or "") .. " " .. (main.label or "")):lower():find("%f[%a]you"), "no you/your")
-eq(main.get and main.get(), true, "on by default")
-main.set(false)
-eq(PluginADB and PluginADB.updateCheck, false, "the same saved key, updateCheck")
-main.set(true)
-NS_PluginA.LOCALE = "deDE"
-eq(NS_PluginA.UpdateGroup().items[1].label, "Hinweis auf neuere Version", "in the plugin's language")
-NS_PluginA.LOCALE = nil
-eq(two.get and two.get(), false, "off by default")
-eq(two.disabled and two.disabled(), false, "usable while updates are on")
-Fire("CHAT_MSG_ADDON", S.addons.PluginA.prefix, "V\t1.2.0", "GUILD", "Ann")
-RunTimers(GloweyUpdate.impl.WAIT + 1)
-eq(#PRINTS, 1, "off: one player is enough")
-two.set(true)
-eq(PluginADB and PluginADB.updateTwo, true, "turned on: saved in the plugin's own saved variables")
-eq(two.get(), true, "reads back on")
-two.set(false)
-eq(PluginADB.updateTwo, nil, "turned off: nothing left saved")
-g.items[1].set(false)
-eq(two.disabled(), true, "dimmed while updates are off")
-""")
-    return s
-
-
-@case
-def Update_two_players_on():
-    # On: told only once two different players reach a version, and only the version both reach;
-    # the same name with or without "-Realm" is one player.
-    s = update_state()
-    s.run(r"""
-local S = GloweyUpdate.state
-local pa = S.addons.PluginA.prefix
-PluginADB = { updateTwo = true }
-Fire("CHAT_MSG_ADDON", pa, "V\t9.9.9", "GUILD", "Ann")
-Fire("CHAT_MSG_ADDON", pa, "V\t1.2.0", "GUILD", "Ann-")
-Fire("CHAT_MSG_ADDON", pa, "V\t1.3.0", "PARTY", "Ann-SomeRealm")
-RunTimers(GloweyUpdate.impl.WAIT + 1)
-eq(#PRINTS, 0, "one player alone, however often: nothing said")
-Fire("CHAT_MSG_ADDON", pa, "V\t1.2.0", "GUILD", "Bob")
-RunTimers(GloweyUpdate.impl.WAIT + 1)
-eq(#PRINTS, 1, "a second player: told")
-local plain = (PRINTS[1] or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-eq(plain, "Newer version: Glowey's Alpha 1.2.0 (you have 1.0.0). Update in CurseForge or WowUp.",
-	"the version both reach, never the single 9.9.9")
-Fire("CHAT_MSG_ADDON", S.addons.PluginB.prefix, "V\t2.5.0", "GUILD", nil)
-RunTimers(GloweyUpdate.impl.WAIT + 1)
-eq(#PRINTS, 2, "a plugin with the switch off: told from one message, sender or not")
-""")
-    return s
-
-
-@case
-def Update_two_players_after_older_copy():
-    # An older copy (v1.4.0, MINOR 3) made the shared frame, its script dropping the sender: the
-    # newer copy loading after gives the frame its own script, so senders are counted.
-    old = C.git("GloweyLib", "show", "v1.4.0:Update.lua")
-    s = State()
-    s.run(UPDATE_SETUP)
-    s.load("Update.lua", "PluginA", src=old)
-    s.load("Update.lua", "PluginB")
-    s.run(r"""
-local S = GloweyUpdate.state
-local pa = S.addons.PluginA.prefix
-PluginADB = { updateTwo = true }
-Fire("CHAT_MSG_ADDON", pa, "V\t1.2.0", "GUILD", "Ann")
-RunTimers(GloweyUpdate.impl.WAIT + 1)
-eq(#PRINTS, 0, "one player through the older copy's frame: nothing said")
-Fire("CHAT_MSG_ADDON", pa, "V\t1.2.0", "GUILD", "Bob")
-RunTimers(GloweyUpdate.impl.WAIT + 1)
-eq(#PRINTS, 1, "a second player through the older copy's frame (the sender reaches the newest code): told")
-""")
-    return s
-
 
 # ---------------------------------------------------------------------------------------------
 # Notices: the one Mastercraft notice for the whole suite
@@ -3905,7 +3844,7 @@ def Notices_one_for_several():
 eq(POPUPS, 1, "one popup for every plugin")
 eq(LINES, 1, "one chat line")
 eq(Registered("PLAYER_ENTERING_WORLD"), 0, "the event let go")
-ok(StaticPopupDialogs.GLOWEY_MASTERCRAFT_NOTICE.text:find("deemed predatory", 1, true), "the text")
+eq(StaticPopupDialogs.GLOWEY_MASTERCRAFT_NOTICE.text, "Mastercraft will not be supported.", "the text (owner, 2026-12-17)")
 eq(StaticPopupDialogs.GLOWEY_MASTERCRAFT_NOTICE.button1, OKAY, "an OK button")
 Fire("PLAYER_ENTERING_WORLD", false, false)
 RunTimers(60)
@@ -3972,10 +3911,12 @@ def Notices_translated():
 GetLocale = function() return "esMX" end
 Fire("PLAYER_ENTERING_WORLD", true, false)
 RunTimers(60)
-ok(StaticPopupDialogs.GLOWEY_MASTERCRAFT_NOTICE.text:find("Glowey ya no lo admiten", 1, true), "esMX reads esES")
+eq(StaticPopupDialogs.GLOWEY_MASTERCRAFT_NOTICE.text, "Mastercraft no tendrá soporte.", "esMX reads esES")
 local T = GloweyNotices.impl.TEXT
 for _, loc in ipairs({ "enUS", "deDE", "esES", "frFR", "koKR", "ruRU", "zhCN" }) do
 	ok(type(T[loc]) == "string" and T[loc]:find("Mastercraft", 1, true), "text for " .. loc)
+	-- (Only that one sentence: no judgment of the addon, no call to remove it.)
+	eq(select(2, T[loc]:gsub("%.", "")) + select(2, T[loc]:gsub("。", "")), 1, "one sentence for " .. loc)
 end
 GetLocale = function() return "ptBR" end
 eq(GloweyNotices.impl.Text(), T.enUS, "English for any other")

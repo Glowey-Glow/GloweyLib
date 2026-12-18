@@ -9,9 +9,9 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 |---|---|---|---|
 | `ErrorTag.lua` | 1 | Tags a plugin's BugGrabber errors with its name and version | `_G.GloweyErrorTag` |
 | `Host.lua` | 18 | Daylight UI's stand-in (settings window, fitted to the screen; looks, widgets); `ns.Host` (`PadPopup`: a frame in a Daylight UI window takes the D-pad with keys of its own, Daylight UI 2.8.1+) | `_G.GloweyHost` |
-| `Hub.lua` | 4 | Folds the plugins into one "Glowey's" entry in Daylight UI's options | `_G.GloweyHub` |
-| `Update.lua` | 3 | "A newer version is out" over addon messages, one line for all the plugins' news (a wait of 8 s, its words in the module); `ns.UpdateGroup()` | `_G.GloweyUpdate` |
-| `Guide.lua` | 6 | Welcome, What's New (with a What's New tour: `spec.news[i].tour`, header of Guide.lua), tours (a step's `key` point: a band in the warning color under its text; `when`, `target`/`open`/`close`), `Guide.Note` (`main.reload`: a Reload button the mouse and a controller's A both reach), `ns.Guide` and `ns.Pad` (per plugin) | `_G.GloweyGuide` |
+| `Hub.lua` | 6 | Folds the plugins into one "Glowey's" entry in Daylight UI's options (API before 1.30; from 1.30 each keeps its own section); `ns.Hub.Path(name, page)`: the way to a plugin's settings there, nil without Daylight UI | `_G.GloweyHub` |
+| `Update.lua` | 6 | "A newer version is out" over addon messages (`gn1;<version>`, rewritten in 1.7.0), one line for all the plugins' news (a wait of 5 s, its words in the module); `ns.UpdateGroup()` | `_G.GloweyNews` |
+| `Guide.lua` | 8 | Welcome, What's New (with a What's New tour: `spec.news[i].tour`, header of Guide.lua), tours (a step's `key` point: a band in the warning color under its text; `when`, `target`/`open`/`close`), `Guide.Note` (`main.reload`: a Reload button the mouse and a controller's A both reach), `ns.Guide` and `ns.Pad` (per plugin) | `_G.GloweyGuide` |
 | `TipFallback.lua` | 1 | Item tooltip lines when Daylight UI's tooltips are off; `ns.TipFallback(fn)` | `_G.GloweyTipFallback` |
 | `Locale.lua` | 1 | The text loader: `ns.Locale.New(ADDON, ns, GAME, opts)` makes `ns.L`, `ns.LOCALE`, `ns.Plural`, `ns.GameText`, `ns.GameTagged` | `_G.GloweyLocale` |
 | `Text.lua` | 1 | Letters (CharCount, CutBytes, Fold, UpperFirst), Width, Money, and who: Guid, CharKey; `ns.Text` | `_G.GloweyText` |
@@ -19,7 +19,7 @@ the BigWigs packager copies it into each plugin's zip at `Libs/GloweyLib`. All R
 | `Settings.lua` | 1 | The cached settings reader: `ns.Settings.New(ADDON, DEFAULTS)` | `_G.GloweySettings` |
 | `AH.lua` | 2 | Who uses the Auction House (`Claim` / `Busy`), Daylight UI's Auction House, the house key; `ns.AH` | `_G.GloweyAH` (claims: `_G.GloweyAHBusy`) |
 | `Handover.lua` | 3 | Taking another addon's (or Daylight UI's, or a CVar's) setting and giving it back exactly; the ask-once question; a button that reloads (secure /reload key); `ns.Handover` | `_G.GloweyHandover` |
-| `Notices.lua` | 1 | One notice for the whole suite at login: with Mastercraft loaded, that it was deemed predatory and is no longer supported (popup and chat line, once) | `_G.GloweyNotices` |
+| `Notices.lua` | 2 | One notice for the whole suite at login: with Mastercraft loaded, "Mastercraft will not be supported." (popup and chat line, once) | `_G.GloweyNotices` |
 | `Clash.lua` | 4 | Other addons that do our jobs, claim our commands or keys, or move our frames: found at login, one "Overlaps With Other Addons" window with a choice each, a login note when something is new; `ns.Clash`, `ns.ClashGroup()` | `_G.GloweyClash` |
 | `Dock.lua` | 3 | What docks around a host window (the Auction House): panes flush on a side sharing its border, tabs at the nearest corner, extras, and a neighbor window beside the group that goes home (its `want()` and `live()`, `Dock.NeighborSnapped`); obstacles; `ns.Dock` | `_G.GloweyDock` |
 
@@ -202,7 +202,7 @@ Addon Skins joined this way (2026-11-30: its Clashes.lua, the `.toc` line and Op
 suite shows once. With Mastercraft loaded, 8 seconds after the first loading screen of a login
 (not a /reload), out of a fight (tried again every 20 seconds, 6 times at most), the game's popup
 (`GLOWEY_MASTERCRAFT_NOTICE`, with an OK button; Daylight UI dresses it) and one chat line say
-"Mastercraft was deemed predatory and should be removed. Glowey's addons no longer support it."
+"Mastercraft will not be supported."
 The first plugin to load makes the one frame (`PLAYER_ENTERING_WORLD`, let go once heard); every
 other shares `lib.state`, so it shows once however many plugins are installed. Its text is in the
 module (`I.TEXT` by `GetLocale()`, esMX reading esES, English otherwise): the library has no locale
@@ -264,4 +264,4 @@ elsewhere. Released copies are read straight from the plugin repos with `git sho
   share one, each version heard and answered once, each error tagged once (and GloweyLib's own with
   its module), the newest MINOR installed, every guide hearing a fight, and with Mastercraft loaded
   one notice (none from releases without Notices.lua).
-- `tests/run.py` runs all four.
+- `tests/run.py` runs every check in its CHECKS list.

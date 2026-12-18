@@ -15,9 +15,17 @@
 -- (I.PlainSearch, run as each plugin joins).
 -- MINOR 5: Daylight UI 3.0's Home search (Options.Search) and its hits (OptionsPanel.OpenResult) list
 -- and open the folded pages too: each wrapped (me.Wrap) to count as a search for that one call.
+-- MINOR 6: ns.Hub.Path(name, page): the way to a plugin's settings in Daylight UI's options, in the
+-- player's language, for text that sends a player there (I.Path).
+-- Also MINOR 6: no fold on a Daylight UI whose API is 1.30 or newer (3.0.1 and later). There every
+-- page of a plugin goes in the plugin's own section whatever section it asks for (API.md:874-876
+-- "Since 1.30 ... lands in your section instead"; Options/Registry.lua:250-252 addPage sets
+-- page.section = Options.PluginSection(owner).id; Plugins.lua Adopt no longer sets mod.section), so
+-- a fold only hid each plugin's pages behind its overview row and registered an empty "Glowey's"
+-- plugin. Each plugin now joins as a lone one does: its own section, its own pages (I.Forced).
 --
--- With Daylight UI loaded and two or more of these plugins joined (loaded with pages), their sections
--- on the options window's rail fold into one: "Glowey's". Its page list has a row for each
+-- With Daylight UI loaded (API before 1.30: MINOR 6) and two or more of these plugins joined (loaded
+-- with pages), their sections on the options window's rail fold into one: "Glowey's". Its page list has a row for each
 -- plugin (an overview with a button for each of its pages). Picking a plugin opens its pages
 -- under it and closes the one open before. While the player searches, every page is listed, so
 -- search finds them all.
@@ -38,7 +46,7 @@
 -- luacheck: read globals GetNumAddOns GetAddOnMetadata
 
 local ADDON, ns = ...
-local MINOR = 5
+local MINOR = 6
 
 local lib = _G.GloweyHub
 if type(lib) ~= "table" then
@@ -62,6 +70,7 @@ lib.impl = (function()
 	I.TOC_FIELD = "X-Glowey-Hub"
 	S.members = S.members or {}        -- the added members, in order (MINOR 2)
 	S.joined = S.joined or {}          -- the specs of the plugins that joined Daylight UI with pages, in order
+	S.titles = S.titles or {}          -- (MINOR 6) [addon] = { title, short }: each joined plugin's names (I.Path)
 
 	local function Known(addon)
 		for _, name in ipairs(I.MEMBERS) do
@@ -123,12 +132,20 @@ lib.impl = (function()
 		return type(D) == "table" and dui == D and type(D.RegisterPlugin) == "function" and D or nil
 	end
 
+	-- (MINOR 6) Daylight UI puts every page of a plugin in that plugin's own section (API 1.30 and
+	-- later, see the header): nothing can fold.
+	function I.Forced(D)
+		local api = type(D) == "table" and rawget(D, "API")
+		if type(api) ~= "table" or api.major ~= 1 then return false end
+		return (tonumber(api.minor) or 0) >= 30
+	end
+
 	-- Whether the plugins fold into the hub: Daylight UI is here and two or more of them have joined
 	-- (a plugin that is on but stopped at load, never joining, isn't counted: a lone plugin keeps
 	-- its own section). An older copy (MINOR 1) that joined first decided it once by the plugins on
 	-- (S.active); its answer stands.
 	function I.Active(dui)
-		if not Dui(dui) then return false end
+		if not Dui(dui) or I.Forced(dui) then return false end
 		if S.active ~= nil then return S.active == true end
 		return not S.stuck and #S.joined >= 2
 	end
@@ -208,6 +225,48 @@ lib.impl = (function()
 			return search(text, ...)
 		end)
 		if ok and h then S.watching = true end
+	end
+
+	-- (MINOR 6) The way to a plugin's settings in Daylight UI's options, for text that sends a player
+	-- there: "Plugins > Glowey's > <name>[ > <page>]" while the plugins fold (I.Active), else
+	-- "Plugins > <name>[ > <page>]"; nil without Daylight UI (each plugin words its own window then).
+	-- name: the plugin's addon folder name (ADDON) once it has joined (I.Join): its rail label is
+	-- used, the RegisterPlugin title on its own section (Daylight UI 3.0 draws the title there, not
+	-- `short`: 3.0.2 Nav.lua:186, :881), its overview row's label (short, else title) under "Glowey's".
+	-- Any other string is used as it is. page: as the plugin shows it (in the player's language).
+	-- Asked when the text is drawn: the fold is decided as the second plugin joins, at load.
+	-- The words are the rail's own, checked in Daylight UI 3.0.2: plugin sections sit under the
+	-- heading "Plugins" (Options/Nav.lua:187, drawn as T(name) at :466, T = Options.Text =
+	-- DaylightUI.L, Registry.lua:52), each labeled with its RegisterPlugin title (Plugins.lua:287-289,
+	-- Registry.lua:180; drawn T(e.label) at Nav.lua:881): the hub's is "Glowey's" (Section, below).
+	-- Each word is Daylight UI's own line (DaylightUI.L, read with rawget: only the lines it has, in
+	-- the language it shows), else ours below (Daylight UI's 3.0.2 lines, Locales/*.lua "Plugins"),
+	-- else the English.
+	I.PATH_SEP = " > "
+	I.PLUGINS_WORD = {
+		enUS = "Plugins", deDE = "Plugins", esES = "Complementos", frFR = "Extensions",
+		koKR = "플러그인", ruRU = "Плагины", zhCN = "扩展",
+	}
+	local LOCALE_FILE = { enGB = "enUS", esMX = "esES" }
+	local function DuiWord(D, english, ours)
+		local DL = rawget(D, "L")
+		local v = type(DL) == "table" and rawget(DL, english)
+		if type(v) == "string" and v ~= "" then return v end
+		return ours or english
+	end
+	function I.Path(name, page)
+		local D = _G.DaylightUI
+		if not Dui(D) or type(name) ~= "string" or name == "" then return nil end
+		local loc = rawget(D, "LOCALE")
+		loc = type(loc) == "string" and (LOCALE_FILE[loc] or loc) or "enUS"
+		local parts = { DuiWord(D, "Plugins", I.PLUGINS_WORD[loc]) }
+		local folded = I.Active(D)
+		if folded then parts[#parts + 1] = DuiWord(D, "Glowey's") end
+		local rec = S.titles[name]
+		local label = rec and (folded and (rec.short or rec.title) or rec.title)
+		parts[#parts + 1] = type(label) == "string" and label ~= "" and DuiWord(D, label) or name
+		if type(page) == "string" and page ~= "" then parts[#parts + 1] = page end
+		return table.concat(parts, I.PATH_SEP)
 	end
 
 	-- The plugin whose pages are open on the hub's list.
@@ -339,10 +398,12 @@ lib.impl = (function()
 	function I.Join(spec)
 		local D, addon = spec.dui, spec.addon
 		D:RegisterPlugin(addon, spec.plugin)
+		local plugin = type(spec.plugin) == "table" and spec.plugin or {}
+		S.titles[addon] = { title = plugin.title, short = plugin.short }
 		local mod = spec.module
 		local opts = mod.options
 		if type(opts) == "table" then I.PlainSearch(opts.pages) end
-		local real = Dui(D)
+		local real = Dui(D) and not I.Forced(D)
 		if real and type(opts) == "table" and type(opts.pages) == "table" and #opts.pages > 0 then
 			if S.active ~= nil then
 				-- (An older copy joined first and decided.)

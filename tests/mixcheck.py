@@ -19,7 +19,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
 
-GLOBALS = ["GloweyHost", "GloweyHub", "GloweyUpdate", "GloweyErrorTag", "GloweyGuide", "GloweyTipFallback",
+GLOBALS = ["GloweyHost", "GloweyHub", "GloweyUpdate", "GloweyNews", "GloweyErrorTag", "GloweyGuide", "GloweyTipFallback",
            "GloweyLocale", "GloweyText", "GloweyItems", "GloweySettings", "GloweyAH", "GloweyHandover",
            "GloweyNotices", "GloweyClash", "GloweyDock"]
 
@@ -77,15 +77,22 @@ R.guides = GloweyGuide and GloweyGuide.state and GloweyGuide.state.guides and #G
 -- line once the wait (Update.lua MINOR 2) is over.
 local before = #PRINTS
 for _, p in ipairs(PREFIXES) do
-	Fire("CHAT_MSG_ADDON", p, "V\t99.0.0", "GUILD", "Someone")
-	Fire("CHAT_MSG_ADDON", p, "V\t99.0.0", "GUILD", "Someone")
+	-- (Both wire formats: releases before GloweyLib 1.7.0 send "V\t<ver>", the rewritten Update.lua
+	-- sends "gn1;<ver>"; each copy hears only its own.)
+	for _, msg in ipairs({ "V\t99.0.0", "gn1;99.0.0" }) do
+		Fire("CHAT_MSG_ADDON", p, msg, "GUILD", "Someone")
+		Fire("CHAT_MSG_ADDON", p, msg, "GUILD", "Someone")
+	end
 end
 RunTimers(10)
 R.newerLines = {}
 for i = before + 1, #PRINTS do R.newerLines[#R.newerLines + 1] = PRINTS[i] end
 -- An older one heard: each answers.
 SENT = {}
-for _, p in ipairs(PREFIXES) do Fire("CHAT_MSG_ADDON", p, "V\t0.0.1", "PARTY", "Someone") end
+for _, p in ipairs(PREFIXES) do
+	Fire("CHAT_MSG_ADDON", p, "V\t0.0.1", "PARTY", "Someone")
+	Fire("CHAT_MSG_ADDON", p, "gn1;0.0.1", "PARTY", "Someone")
+end
 RunTimers(120)
 R.answers = SENT
 -- An error in each plugin's own file, and one in its GloweyLib copy: each caught twice.
@@ -130,7 +137,7 @@ def run(mix):
         g.META[name] = m
         ns = L.eval("{}")
         names.append(name)
-        uses[name] = {"new": set(), "old": set(), "minors": {}}
+        uses[name] = {"new": set(), "old": set(), "minors": {}, "news": None}
         for f in files:
             src = C.read(name, f, tag)
             if src is None:
@@ -142,7 +149,10 @@ def run(mix):
                 if kind:
                     uses[name][kind].add(base)
                     mi = C.minor_of(src)
-                    if mi is not None:
+                    # The rewritten Update.lua (GloweyLib 1.7.0) keeps its own global, _G.GloweyNews.
+                    if base == "Update.lua" and "_G.GloweyNews" in src:
+                        uses[name]["news"] = mi
+                    elif mi is not None:
                         uses[name]["minors"][base] = mi
             load(comp(src, "@" + name + "/" + f), name, ns)
     # (Mastercraft loaded: the suite's one notice, Notices.lua.)
@@ -171,9 +181,13 @@ def run(mix):
     check(named == n, "newer versions named: %d, want %d (each plugin once)" % (named, n))
     # One line for the copies sharing Update.lua once its MINOR 2 batches them (MINOR 1: a line
     # each), and one for each older unshared copy (no MINOR).
-    up = [u["minors"].get("Update.lua") for u in uses.values() if "Update.lua" in (u["new"] | u["old"])]
+    # The rewritten copies (GloweyNews) share one line of their own.
+    news = [u["news"] for u in uses.values() if u["news"] is not None]
+    up = [u["minors"].get("Update.lua") for u in uses.values()
+          if "Update.lua" in (u["new"] | u["old"]) and u["news"] is None]
     shared = [m for m in up if m is not None]
-    want_lines = (1 if shared and max(shared) >= 2 else len(shared)) + sum(1 for m in up if m is None)
+    want_lines = ((1 if shared and max(shared) >= 2 else len(shared)) + sum(1 for m in up if m is None)
+                  + (1 if news else 0))
     check(len(lines) == want_lines, "newer-version lines: %d, want %d" % (len(lines), want_lines))
     answers = lua_list(R.answers)
     check(len(answers) == n and len(set(answers)) == n, "answers: %s" % answers)
@@ -194,6 +208,8 @@ def run(mix):
         ms = [u["minors"][base] for u in uses.values() if base in u["minors"]]
         if ms:
             check(R.minors[glob] == max(ms), "%s minor %s, want %d" % (glob, R.minors[glob], max(ms)))
+    if news:
+        check(R.minors["GloweyNews"] == max(news), "GloweyNews minor %s, want %d" % (R.minors["GloweyNews"], max(news)))
     want_notices = 1 if any("Notices.lua" in u["new"] for u in uses.values()) else 0
     check(R.notices == want_notices, "Mastercraft notices: %d, want %d" % (R.notices, want_notices))
     members = lua_list(R.members)
