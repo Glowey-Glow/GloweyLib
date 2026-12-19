@@ -97,6 +97,15 @@ lib.impl = (function()
 			LINE = "Versión más nueva: ",
 			ITEM = "%s %s (instalada %s)",
 		},
+		koKR = {
+			UPDATES = "업데이트",
+			ALERT = "최신 버전 알림",
+			ALERT_DESC = "다른 플레이어가 이 애드온의 더 최신 버전을 사용 중이면 대화창에 한 번 표시합니다.",
+			TWO = "플레이어 2명까지 대기",
+			TWO_DESC = "플레이어 2명이 최신 버전을 사용하는 것이 확인된 후에만 표시합니다.",
+			LINE = "최신 버전: ",
+			ITEM = "%s %s (설치된 버전: %s)",
+		},
 		ruRU = {
 			UPDATES = "Обновления",
 			ALERT = "Оповещение о новой версии",

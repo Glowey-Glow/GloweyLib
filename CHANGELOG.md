@@ -10,6 +10,8 @@ plugins pin in their .pkgmeta.
 - Hub.lua MINOR 6: fixed on Daylight UI 3.0.1 and later: each plugin's settings pages show again. Daylight UI now keeps every plugin's pages in that plugin's own section (its API 1.30), so the "Glowey's" entry no longer forms: the hub left each section showing one overview row with its pages hidden, plus an empty "Glowey's" plugin. Each plugin now keeps its own section and all its pages there. Older Daylight UI still folds as before. tests: hubcheck "Daylight UI API 1.30/1.32: no fold" (fail on MINOR 5); real Daylight UI 3.0.2: 21 of Essentials' pages listed (1 on MINOR 5).
 - Guide.lua MINOR 8: a running tour no longer checks its step 5 times a second. It looks after each click, key press on the card or spell cast (10 looks over 2 seconds), and follows a dragged window only while the mouse button is held. Steps move on as before. tests: modcheck Guide_tour_watch_bursts, Guide_tour_done_after_event (each fails on MINOR 7).
 - Update.lua rewritten: new message format; older releases and this one no longer exchange version news.
+- Host.lua MINOR 20: `GloweyHost.RegisterLook(key, label, provider, opts)` adds a look of another addon's to the Look dropdown; `GloweyHost.Pin(addon, path, value)` holds a setting (the saved value stays) and hides its row; `GloweyHost.HidePage(addon, pageId)` leaves a page out. Nothing changes while none is used.
+- Update.lua: its words in Korean too (they fell back to English). tests: updatecheck "text: koKR ..." cases.
 
 ## 1.6.0
 

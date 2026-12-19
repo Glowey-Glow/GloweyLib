@@ -222,7 +222,7 @@ Case("switches", function()
 	check("switches: L without a line falls to the library's", ns3.UpdateGroup().label == "Mises à jour", ns3.UpdateGroup().label)
 	-- Every language has every line.
 	local T = W2.Lib().impl.TEXT
-	for _, loc in ipairs({ "deDE", "frFR", "esES", "ruRU", "zhCN" }) do
+	for _, loc in ipairs({ "deDE", "frFR", "esES", "koKR", "ruRU", "zhCN" }) do
 		for key in pairs(T.enUS) do
 			check("text: " .. loc .. " " .. key, type(T[loc]) == "table" and type(T[loc][key]) == "string" and T[loc][key] ~= "")
 		end
