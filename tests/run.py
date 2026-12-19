@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CHECKS = ["minors.py", "modcheck.py", "hubcheck.py", "mixcheck.py", "fitcheck.py"]
+CHECKS = ["minors.py", "modcheck.py", "hubcheck.py", "mixcheck.py", "fitcheck.py", "updatecheck.py"]
 
 bad = []
 for check in CHECKS:

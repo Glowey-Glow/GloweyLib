@@ -3,6 +3,14 @@
 Each module carries its own MINOR (the version that counts in game); the tag is the release the
 plugins pin in their .pkgmeta.
 
+## 1.7.0
+
+- Notices.lua MINOR 2: the Mastercraft notice now says only "Mastercraft will not be supported." (all 7 languages). Same popup and chat line, once per login, as before. tests: modcheck Notices_one_for_several, Notices_translated (each fails on MINOR 1).
+- Hub.lua MINOR 6: `ns.Hub.Path(name, page)` gives the way to a plugin's settings in Daylight UI's options, in the player's language: "Plugins > Glowey's > Fishing > Page" while the plugins share the "Glowey's" entry, "Plugins > Glowey's Fishing > Page" on their own, nil without Daylight UI. Pass the addon folder name to get the label the options list really shows. tests: hubcheck "Path: ..." cases (fail on MINOR 5); real Daylight UI 3.0.2 run: "Plugins > Glowey's Essentials > Halo", the label its section shows.
+- Hub.lua MINOR 6: fixed on Daylight UI 3.0.1 and later: each plugin's settings pages show again. Daylight UI now keeps every plugin's pages in that plugin's own section (its API 1.30), so the "Glowey's" entry no longer forms: the hub left each section showing one overview row with its pages hidden, plus an empty "Glowey's" plugin. Each plugin now keeps its own section and all its pages there. Older Daylight UI still folds as before. tests: hubcheck "Daylight UI API 1.30/1.32: no fold" (fail on MINOR 5); real Daylight UI 3.0.2: 21 of Essentials' pages listed (1 on MINOR 5).
+- Guide.lua MINOR 8: a running tour no longer checks its step 5 times a second. It looks after each click, key press on the card or spell cast (10 looks over 2 seconds), and follows a dragged window only while the mouse button is held. Steps move on as before. tests: modcheck Guide_tour_watch_bursts, Guide_tour_done_after_event (each fails on MINOR 7).
+- Update.lua rewritten: new message format; older releases and this one no longer exchange version news.
+
 ## 1.6.0
 
 - Update.lua MINOR 5: the switch is "Newer Version Alert", described as "Shares the version with guild and group and names a newer one, once a session. Off: nothing is sent or heard." (was "Tell Me When a Newer Version Is Out" / "Your copy tells others in your guild and group..."). Both are the library's own words now (I.TEXT NEWER, NEWER_DESC, all 7 languages), so the plugins' locale lines for the old keys go. The saved key is still `<Addon>DB.updateCheck`. Fixed: turned off, the switch could never be turned on again (`v and nil or false` is always false). tests: modcheck Update_two_players_off_by_default (fails on MINOR 4).
@@ -81,8 +89,8 @@ plugins pin in their .pkgmeta.
   Auction House claim list, `_G.GloweyAHBusy` as before; Daylight UI's Auction House and the house
   key), Handover.lua (take and give back other addons' settings exactly; the ask-once question).
 - tests/modcheck.py: each new module's behavior, beside a newer copy of itself, and its load cost.
-- Notices.lua MINOR 1 (README, The shared services): Mastercraft is no longer supported (it was
-  deemed predatory); with it loaded, one popup and one chat line once per login for the whole suite,
+- Notices.lua MINOR 1 (README, The shared services): Mastercraft is no longer supported; with it
+  loaded, one popup and one chat line once per login for the whole suite,
   in all seven languages. Handover's examples no longer name Mastercraft.
 - Items: ITEM_DATA_LOAD_RESULT ends a wait too (a failed load calls fn(id, false) once), both
   events heard only while something waits; `Want(itemID, owner, fn, noRequest)` and `Wait(itemID,

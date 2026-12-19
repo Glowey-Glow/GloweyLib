@@ -41,7 +41,7 @@ DaylightUI = {
 }
 """
 
-JOIN = """function(ns, addon) ns.Hub.Join({ addon = addon, dui = DaylightUI, plugin = { title = addon },
+JOIN = """function(ns, addon) ns.Hub.Join({ addon = addon, dui = DaylightUI, plugin = { title = addon .. " title", short = addon .. " short" },
     module = { options = { pages = { { id = "main", label = "Main" } } } }, words = { open = "Open", pages = "Pages" } }) end"""
 
 REPORT = r"""
@@ -70,11 +70,13 @@ def src(where):
     return _cache[where]
 
 
-def run(order, joins=None, late=()):
+def run(order, joins=None, late=(), setup=""):
     """order: [(addon, where)]; joins: the addons that join (default all); late: they join after login."""
     import lupa.lua51 as l51
     L = l51.LuaRuntime(unpack_returned_tuples=True)
     L.execute(FAKE)
+    if setup:
+        L.execute(setup)
     comp = L.eval("function(s, n) return assert(loadstring(s, n)) end")
     join = L.eval(JOIN)
     joins = set(a for a, _ in order) if joins is None else set(joins)
@@ -155,6 +157,13 @@ def main():
     # The first joined at load, the second after login: Daylight UI already has the first; nothing folds.
     case("second joins after login", mk(), {"DaylightEssentials": own(), "GloweyGear": own()}, 0,
          joins=["DaylightEssentials", "GloweyGear"], late=["GloweyGear"])
+    # Hub MINOR 6: Daylight UI API 1.30+ (3.0.1, 3.0.2) puts every plugin page in the plugin's own
+    # section whatever it asks for (API.md:874-876; Options/Registry.lua:250-252): nothing folds,
+    # no empty "Glowey's" plugin, every plugin keeps its own pages unhidden.
+    for minor in (30, 32):
+        case("Daylight UI API 1.%d: no fold" % minor, mk(), {a: own() for a in ALL}, 0,
+             setup="DaylightUI.API = { major = 1, minor = %d }" % minor)
+    case("Daylight UI API 1.29: still folds", mk(), every, 1, setup="DaylightUI.API = { major = 1, minor = 29 }")
     # A .toc-marked newcomer: after the five.
     want = dict(every)
     want["GloweyNew"] = folded(6)
@@ -181,8 +190,87 @@ def main():
         print("FAIL a gold keyword's description searched as plain text")
         print("     - got %r, want %r" % (got, want))
         bad += 1
+    bad += paths()
     print("%s" % ("all hub checks passed" if not bad else "%d hub checks failed" % bad))
     return 1 if bad else 0
+
+
+def paths():
+    """Hub MINOR 6: ns.Hub.Path(name, page), the way to a plugin's settings (audit PROOF-A-1 /
+    PROOF-B-6 / COUNTER-PROOF-1): folded, unfolded, without Daylight UI, in Daylight UI's language."""
+    import lupa.lua51 as l51
+    bad = 0
+
+    def one(label, setup, joins, late, calls):
+        nonlocal bad
+        L = l51.LuaRuntime(unpack_returned_tuples=True)
+        L.execute(FAKE)
+        L.execute(setup)
+        comp = L.eval("function(s, n) return assert(loadstring(s, n)) end")
+        join = L.eval(JOIN)
+        nss = {}
+        for addon in ALL:
+            nss[addon] = L.eval("{}")
+            comp(src(NEW), "@" + addon + "/Hub.lua")(addon, nss[addon])
+        for addon in joins:
+            if addon not in late:
+                join(nss[addon], addon)
+        L.execute("LOGGEDIN = true for _, m in pairs(MODS) do m.enabled = true end")
+        for addon in late:
+            join(nss[addon], addon)
+        call = L.eval("function(ns, n, p) local ok, v = pcall(ns.Hub.Path, n, p) if not ok then return 'error: ' .. tostring(v) end return v end")
+        fails = []
+        for args, want in calls:
+            got = call(nss["DaylightFishing"], *args)
+            if got != want:
+                fails.append("Path%r: %r, want %r" % (args, got, want))
+        print(("FAIL " if fails else "ok   ") + "Path: " + label)
+        for f in fails:
+            print("     - " + f)
+        bad += 1 if fails else 0
+
+    two = ["DaylightFishing", "GloweyGear"]
+    one("folded (two joined)", "", two, (), [
+        (("Fishing",), "Plugins > Glowey's > Fishing"),
+        (("Fishing", "Main"), "Plugins > Glowey's > Fishing > Main"),
+        (("Fishing", ""), "Plugins > Glowey's > Fishing"),
+        ((None,), None),
+    ])
+    one("a lone plugin: its own section", "", ["DaylightFishing"], (), [
+        (("Fishing",), "Plugins > Fishing"),
+        (("Fishing", "Main"), "Plugins > Fishing > Main"),
+    ])
+    one("the second joined after login: nothing folds", "", two, ("GloweyGear",), [
+        (("Fishing",), "Plugins > Fishing"),
+    ])
+    one("Daylight UI 3.0.2 (API 1.32): never folded", "DaylightUI.API = { major = 1, minor = 32 }", two, (), [
+        (("Fishing",), "Plugins > Fishing"),
+        (("Fishing", "Main"), "Plugins > Fishing > Main"),
+        # (By folder name: the plugin's RegisterPlugin title, the label on its own section.)
+        (("DaylightFishing", "Main"), "Plugins > DaylightFishing title > Main"),
+    ])
+    one("by folder name, folded: the overview row's label (short)", "", two, (), [
+        (("DaylightFishing", "Main"), "Plugins > Glowey's > DaylightFishing short > Main"),
+        (("GloweyGear",), "Plugins > Glowey's > GloweyGear short"),
+    ])
+    one("by folder name, Daylight UI's own line for the title", 'DaylightUI.L = { ["DaylightFishing title"] = "Angeln" }',
+        ["DaylightFishing"], (), [
+        (("DaylightFishing",), "Plugins > Angeln"),
+    ])
+    one("without Daylight UI", "DaylightUI = nil", [], (), [
+        (("Fishing",), None),
+        (("Fishing", "Main"), None),
+    ])
+    one("Daylight UI in Spanish, no line of its own: ours", 'DaylightUI.LOCALE = "esMX" DaylightUI.L = {}', two, (), [
+        (("Pesca",), "Complementos > Glowey's > Pesca"),
+    ])
+    one("Daylight UI's own line wins", 'DaylightUI.LOCALE = "zhTW" DaylightUI.L = { ["Plugins"] = "擴充" }', ["DaylightFishing"], (), [
+        (("Fishing", "Page"), "擴充 > Fishing > Page"),
+    ])
+    one("Daylight UI's L with a metatable: only its own lines", 'DaylightUI.LOCALE = "frFR" DaylightUI.L = setmetatable({}, { __index = function(_, k) return k end })', two, (), [
+        (("Pêche",), "Extensions > Glowey's > Pêche"),
+    ])
+    return bad
 
 
 if __name__ == "__main__":

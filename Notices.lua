@@ -1,9 +1,8 @@
 -- Notices.lua: part of GloweyLib, embedded in each of Glowey's plugins (Libs\GloweyLib).
 -- One notice for the whole suite, whichever of Glowey's plugins are installed: with Mastercraft
 -- loaded, a few seconds after logging in (out of a fight), the game's popup (Daylight UI dresses
--- it) and one chat line say that Mastercraft was deemed predatory and should be removed, and that
--- Glowey's addons no longer support it. Once per login: not again on a /reload, and only the first
--- plugin to load shows it (the others share lib.state).
+-- it) and one chat line say that Mastercraft will not be supported. Once per login: not again on a
+-- /reload, and only the first plugin to load shows it (the others share lib.state).
 --
 -- The library has no locale files: the text's translations are below (I.TEXT, by GetLocale();
 -- esMX reads esES), English for any other language.
@@ -12,12 +11,14 @@
 -- hearing PLAYER_ENTERING_WORLD once and letting it go. The copy with the highest MINOR provides
 -- the code (lib.impl), called at the time of the event. Nothing else at load: no OnUpdate, ticker
 -- or polling (in a fight it tries again a few times, a bounded wait).
+-- MINOR 2: the text is the owner's (2026-12-17): "Mastercraft will not be supported.", in all seven
+-- languages; nothing else changed. Raise MINOR with any change; equal MINORs stay identical.
 -- luacheck: read globals C_AddOns C_Timer CreateFrame InCombatLockdown GetLocale
 -- luacheck: read globals StaticPopup_Show OKAY DEFAULT_CHAT_FRAME
 -- luacheck: globals StaticPopupDialogs
 
 local ADDON = ...
-local MINOR = 1
+local MINOR = 2
 
 local lib = _G.GloweyNotices
 if type(lib) ~= "table" then
@@ -40,13 +41,13 @@ lib.impl = (function()
 	I.POPUP = "GLOWEY_MASTERCRAFT_NOTICE"
 
 	I.TEXT = {
-		enUS = "Mastercraft was deemed predatory and should be removed. Glowey's addons no longer support it.",
-		deDE = "Mastercraft wurde als ausbeuterisch eingestuft und sollte entfernt werden. Glowey's Addons unterstützen es nicht mehr.",
-		esES = "Mastercraft ha sido considerado abusivo y debería eliminarse. Los addons de Glowey ya no lo admiten.",
-		frFR = "Mastercraft a été jugé abusif et devrait être supprimé. Les addons de Glowey ne le prennent plus en charge.",
-		koKR = "Mastercraft는 약탈적인 애드온으로 판정되었으니 삭제해야 합니다. Glowey의 애드온은 더 이상 이를 지원하지 않습니다.",
-		ruRU = "Mastercraft признан хищническим аддоном, его следует удалить. Аддоны Glowey больше его не поддерживают.",
-		zhCN = "Mastercraft 已被认定为掠夺性插件，应当移除。Glowey 的插件不再支持它。",
+		enUS = "Mastercraft will not be supported.",
+		deDE = "Mastercraft wird nicht unterstützt.",
+		esES = "Mastercraft no tendrá soporte.",
+		frFR = "Mastercraft ne sera pas pris en charge.",
+		koKR = "Mastercraft는 지원되지 않습니다.",
+		ruRU = "Mastercraft не будет поддерживаться.",
+		zhCN = "Mastercraft 将不受支持。",
 	}
 
 	function I.Text()

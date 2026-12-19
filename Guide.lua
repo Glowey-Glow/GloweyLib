@@ -66,6 +66,13 @@
 -- gives up as before. spec.showTakes = false: the welcome is the intro alone, without the
 -- "What it takes over" list. I.Wait returns the wait; I.Cancel(wait) drops it (a guide of its own
 -- whose waits are done), and once none is left nothing listens.
+-- MINOR 8: no watcher every 0.2 s while a tour shows (the layer's OnUpdate). A step's done() and its
+-- light are looked at in bursts (Watch): ten one-shot looks 0.2 s apart as its card is drawn, and
+-- again after each thing that can change them while the tour is up: a mouse button pressed or let
+-- go (GLOBAL_MOUSE_DOWN / UP), a key pressed with the card up (its OnKeyDown), the player starting a
+-- cast or channel (UNIT_SPELLCAST_START / CHANNEL_START / SUCCEEDED). While a mouse button is held (a
+-- window dragged) the layer's OnUpdate looks every 0.2 s, taken off as the button comes up. The
+-- events are heard only while the layer shows.
 --
 -- What's New tour (MINOR 4). A news entry may carry a tour of what it adds:
 --   spec.news = { { version = "1.5.0", lines = { ... },
@@ -74,7 +81,7 @@
 --   ... }
 -- A step: { title, text (string or function), key (string or function; the gold band),
 --   target = function() return frame end   what to light: a frame or a list of frames. Asked as
---                                         the step shows and every 0.2 s while it's up. nil, or
+--                                         the step shows and in bursts after (MINOR 8). nil, or
 --                                         nothing visible, ~1 s after open(): the step is left
 --                                         out silently (an addon not loaded, a window missing).
 --                                         No target at all: a card in the middle, never left out.
@@ -97,9 +104,9 @@
 -- screen (by key in Daylight UI's page, else the visible text label in the options window: for the
 -- target), Guide.FindText(root, label) any visible text under a frame (its row), Guide.CloseOptions().
 -- luacheck: read globals CreateFrame UIParent C_Timer InCombatLockdown GetScreenWidth GetScreenHeight
--- luacheck: read globals geterrorhandler GetTime
+-- luacheck: read globals geterrorhandler GetTime IsMouseButtonDown
 
-local MINOR = 7
+local MINOR = 8
 
 local lib = _G.GloweyGuide
 if type(lib) ~= "table" then
@@ -547,7 +554,10 @@ lib.impl = (function()
 	local CARD_W, EDGE, GAP, BTN_H = 320, 14, 8, 24
 	local PAD, MARGIN, DIM = 6, 8, 0.55
 	local KEY_PAD, KEY_FILL, KEY_EDGE = 8, 0.15, 0.6   -- the key point band: padding, fill and edge alpha
-	local WATCH = 0.2
+	local WATCH, WATCH_LOOKS = 0.2, 10   -- (MINOR 8) a burst's looks: this far apart, this many
+	-- (MINOR 8: the events that start a burst, heard only while the layer shows.)
+	local WATCH_EVENTS = { "GLOBAL_MOUSE_DOWN", "GLOBAL_MOUSE_UP" }
+	local WATCH_UNIT_EVENTS = { "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_SUCCEEDED" }
 
 	local spec
 	local tours = {}
@@ -671,6 +681,41 @@ lib.impl = (function()
 		return { l = l - PAD, b = b - PAD, r = r + PAD, t = t + PAD }
 	end
 
+	-- (MINOR 8) A burst of looks at the step: its done() and where its light goes (Guide.Paint(true)):
+	-- WATCH_LOOKS one-shot looks WATCH s apart, each a timer of its own (none schedules another). A
+	-- newer burst replaces the one running (its token); one asked for within WATCH s of the last is
+	-- left to it (a held key repeats). Over when the tour ends or moves to another tour.
+	local function Look(run, token)
+		if S ~= run or run.watch ~= token then return end
+		-- (Only once the step's card is drawn: its done() and light belong to that card.)
+		if S.shown == S.i then Guide.Paint(true) end
+	end
+	local function Watch()
+		if not S then return end
+		local now = GetTime()
+		if S.watchAt and now - S.watchAt < WATCH then return end
+		S.watchAt = now
+		local run, token = S, {}
+		S.watch = token
+		for k = 1, WATCH_LOOKS do
+			C_Timer.After(WATCH * k, function() Look(run, token) end)
+		end
+	end
+	-- (MINOR 8) While a mouse button is held (a window dragged), a look every WATCH s, from the
+	-- layer's OnUpdate: set at GLOBAL_MOUSE_DOWN, taken off at GLOBAL_MOUSE_UP, as the button is
+	-- found up (let go outside the game) and as the layer hides; a burst follows.
+	local function Drag(self, dt)
+		self.since = (self.since or 0) + dt
+		if self.since < WATCH then return end
+		self.since = 0
+		if type(IsMouseButtonDown) == "function" and IsMouseButtonDown() then
+			if S and S.shown == S.i then Guide.Paint(true) end
+		else
+			self:SetScript("OnUpdate", nil)
+			Watch()
+		end
+	end
+
 	local function BuildLayer()
 		if layer then return end
 		layer = CreateFrame("Frame", nil, UIParent)
@@ -761,6 +806,7 @@ lib.impl = (function()
 				Guide.Skip()
 			else
 				self:SetPropagateKeyboardInput(true)
+				Watch()
 			end
 		end)
 		card:HookScript("OnShow", PassKeys)
@@ -786,12 +832,25 @@ lib.impl = (function()
 		end)
 		Pad.Follow(layer, function() Guide.Close() end)
 
-		layer:SetScript("OnUpdate", function(self, dt)
-			self.since = (self.since or 0) + dt
-			if self.since < WATCH then return end
-			self.since = 0
-			-- (Only once the step's card is drawn: its done() and light belong to that card.)
-			if S and S.shown == S.i then Guide.Paint(true) end
+		-- (MINOR 8: what can change a step's done() or its light starts a burst of looks, Watch; no
+		-- OnUpdate.)
+		layer:SetScript("OnEvent", function(self, event)
+			if event == "GLOBAL_MOUSE_DOWN" then
+				self.since = 0
+				self:SetScript("OnUpdate", Drag)
+			elseif event == "GLOBAL_MOUSE_UP" then
+				self:SetScript("OnUpdate", nil)
+			end
+			Watch()
+		end)
+		layer:HookScript("OnShow", function(self)
+			for _, e in ipairs(WATCH_EVENTS) do pcall(self.RegisterEvent, self, e) end
+			for _, e in ipairs(WATCH_UNIT_EVENTS) do pcall(self.RegisterUnitEvent, self, e, "player") end
+		end)
+		layer:HookScript("OnHide", function(self)
+			self:SetScript("OnUpdate", nil)
+			for _, e in ipairs(WATCH_EVENTS) do pcall(self.UnregisterEvent, self, e) end
+			for _, e in ipairs(WATCH_UNIT_EVENTS) do pcall(self.UnregisterEvent, self, e) end
 		end)
 
 		toast = CreateFrame("Frame", nil, UIParent)
@@ -1003,6 +1062,7 @@ lib.impl = (function()
 		S.box = false
 		S.shown = S.i
 		Guide.Paint()
+		Watch()
 		-- A controller: the cursor back on the card (a window the step opened may have taken it), on
 		-- Next unless it's on a button of the card that's still there.
 		if Pad.On() then
