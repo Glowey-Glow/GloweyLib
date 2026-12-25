@@ -56,6 +56,11 @@
 -- while none is registered. Also settings another addon holds (I.Pin): GloweyHost.Pin(addon, path,
 -- value) answers that value for the path, refuses writes to it and hides its row; GloweyHost.
 -- HidePage(addon, pageId) leaves a page out of the list; nothing changes while none is held.
+-- MINOR 21, a session without Daylight UI: what its profile had is kept beside the copy
+-- (<Addon>Settings.base), and once it is back only what was changed in between goes into the
+-- profile in use, a setting put back to its default included (before: the whole copy, into
+-- whichever profile, and no default); the whole copy still where Daylight UI has no saved profile
+-- left. While Daylight UI keeps a plugin off, its copy is left alone.
 -- With Daylight UI they use its public API first,
 -- and a few of its inside parts (Motion, Sound, Pad, Win.Feel / Win.Room) only after a type check,
 -- a version check (I.DuiAtLeast) and a pcall, with a fallback of the game's own.
@@ -76,7 +81,7 @@
 -- luacheck: read globals IsMouseButtonDown
 
 local ADDON, ns = ...
-local MINOR = 20
+local MINOR = 21
 
 local lib = _G.GloweyHost
 if type(lib) ~= "table" then
@@ -328,6 +333,21 @@ lib.impl = (function()
 				end
 			elseif d == v then
 				dst[k] = nil
+			end
+		end
+	end
+
+	-- Strip for two copies kept side by side (MINOR 21: values and base): a default leaves them only
+	-- where both have it, so what differs stays written in both, whatever the defaults are next time.
+	local function StripBoth(a, b, defaults)
+		if type(defaults) ~= "table" then return end
+		for k, v in pairs(defaults) do
+			local x, y = a[k], b[k]
+			if type(v) == "table" and not IsValue(v) and type(x) == "table" and type(y) == "table" then
+				StripBoth(x, y, v)
+				if next(x) == nil and next(y) == nil then a[k], b[k] = nil, nil end
+			elseif Same(x, v) and Same(y, v) then
+				a[k], b[k] = nil, nil
 			end
 		end
 	end
@@ -694,12 +714,20 @@ lib.impl = (function()
 	-- Daylight UI loaded: keep a copy of the plugin's settings, and bring a copy made without it in
 	-- ---------------------------------------------------------------------------------------------
 
-	local function Mirror(rec, top)
+	-- The plugin's defaults while Daylight UI has its module on, else nil (MINOR 21). It says enabled
+	-- once it has taken the plugin in, before "Login" (DaylightUI/Core.lua: EnableModule); while it
+	-- keeps one off (Plugins.lua: Fits, Adopt) every setting reads nil, which is no copy to keep.
+	local function Running(rec)
 		local real = _G.DaylightUI
 		local mod = real and real.GetModule and real:GetModule(rec.name)
-		local defaults = type(mod) == "table" and mod.defaults
-		if type(defaults) ~= "table" then return end
-		local values = Store(rec).values
+		local defaults = type(mod) == "table" and mod.enabled and mod.defaults
+		return type(defaults) == "table" and defaults or nil
+	end
+
+	local function Mirror(rec, top)
+		local defaults = Running(rec)
+		if not defaults then return end
+		local real, values = _G.DaylightUI, Store(rec).values
 		if top then
 			if defaults[top] ~= nil then values[top] = Copy(real:Get(rec.name, top)) end
 			return
@@ -707,29 +735,73 @@ lib.impl = (function()
 		for k in pairs(defaults) do values[k] = Copy(real:Get(rec.name, k)) end
 	end
 
+	-- A group whose every key a path can name: not a list, nor one keyed by numbers or by dotted names.
+	local function Named(t)
+		if type(t) ~= "table" then return false end
+		for k in pairs(t) do
+			if type(k) ~= "string" or k:find(".", 1, true) then return false end
+		end
+		return true
+	end
+
+	-- What differs between two copies of a setting, as { path, value } (no value: gone). Only the
+	-- groups the defaults have are gone into: a color, a list or a window's spot goes whole.
+	local function Changes(path, now, was, default, out)
+		if Named(now) and Named(was) and Named(default) then
+			for k, v in pairs(now) do Changes(path .. "." .. k, v, was[k], default[k], out) end
+			for k, v in pairs(was) do
+				if now[k] == nil then Changes(path .. "." .. k, nil, v, default[k], out) end
+			end
+		elseif not Same(now, was) then
+			out[#out + 1] = { path, now }
+		end
+	end
+
+	-- The settings of a session without Daylight UI, into the profile in use. Since MINOR 21 only what
+	-- was changed there (values against base): this profile may be another one than the copy's, and a
+	-- setting put back to its default counts too. Every value that isn't a default, as before, without a
+	-- base (a file of before, or a player who had no Daylight UI yet), and where Daylight UI has no
+	-- profile left that could hold them, so this copy is the only one: its saved file is new (deleted
+	-- since; DaylightUI/DB.lua: Init, DB.fresh, set before "Login" and false again from the next login
+	-- on), or has no saved profile (rec.noProfile, below).
 	local function TakeIn(rec)
-		local real = _G.DaylightUI
-		local st = Store(rec)
-		if st.from ~= "standalone" or type(st.values) ~= "table" then return end
-		local mod = real.GetModule and real:GetModule(rec.name)
-		local defaults = type(mod) == "table" and mod.defaults
-		if type(defaults) ~= "table" then return end
+		local real, defaults, st = _G.DaylightUI, Running(rec), Store(rec)
+		if not defaults or st.from ~= "standalone" or type(st.values) ~= "table" then return end
+		local function Put(path, value)
+			local okGet, cur = pcall(real.Get, real, rec.name, path)
+			if okGet and not Same(cur, value) then pcall(real.Set, real, rec.name, path, Copy(value)) end
+		end
+		local DB = real.DB
+		local fresh = rec.noProfile or (type(DB) == "table" and DB.fresh == true)
+		if type(st.base) == "table" and not fresh then
+			Fill(st.values, defaults)
+			Fill(st.base, defaults)
+			-- (Listed first: each write goes through Mirror, back into values.)
+			local out = {}
+			for k, v in pairs(defaults) do Changes(k, st.values[k], st.base[k], v, out) end
+			for _, c in ipairs(out) do Put(c[1], c[2]) end
+			return
+		end
 		-- (Only the plugin's own settings: a key its defaults no longer have stays out.)
 		for path, value in pairs(Leaves(st.values)) do
-			if defaults[path:match("^[^%.]+")] ~= nil then
-				local okGet, cur = pcall(real.Get, real, rec.name, path)
-				if okGet and not Same(cur, value) then pcall(real.Set, real, rec.name, path, Copy(value)) end
-			end
+			if defaults[path:match("^[^%.]+")] ~= nil then Put(path, value) end
 		end
 	end
 
 	function I.WatchDaylight(rec)
 		local api = _G.DaylightUI.API
+		-- (No saved profile in Daylight UI's file, only the stand-in it drops at logout: DaylightUI/DB.lua,
+		-- point and Unsaved. Asked as the files load: the first setting put in at login makes the stand-in
+		-- a saved profile (DB.Keep), and the next plugin's turn would miss it.)
+		local ok, unsaved = pcall(function() return _G.DaylightUI.DB.Unsaved() end)
+		rec.noProfile = ok and unsaved == true
 		pcall(api.On, "Login", function()
-			if not rec.loaded then return end
+			-- (Not taken in by Daylight UI: the copy and its mark stay for when it is.)
+			if not rec.loaded or not Running(rec) then return end
 			Safe(TakeIn, rec)
 			Safe(Mirror, rec)
-			Store(rec).from = "dui"
+			local st = Store(rec)
+			st.from, st.base = "dui", nil
 		end, rec.name)
 		pcall(api.On, "SettingChanged", function(scope, path)
 			if scope ~= rec.name or not rec.loaded or type(path) ~= "string" then return end
@@ -2369,7 +2441,7 @@ lib.impl = (function()
 			bar.__bzBar = a
 		end
 		if a then for _, t in pairs(a) do t:SetShown(on) end end
-		if (bar.__barLook or false) == on then return end
+		if bar.__barLook == on then return end   -- (nil on a new bar: painted once in every look)
 		bar.__barLook = on
 		if on then
 			bar:SetStatusBarTexture(SKILL)
@@ -5240,7 +5312,11 @@ lib.impl = (function()
 			for _, name in ipairs(S.order) do
 				local rec = S.addons[name]
 				if rec.standalone then
-					Store(rec).from = "standalone"
+					-- (The first session without Daylight UI: what its profile had, for TakeIn. A /reload or
+					-- another such session keeps that first one: from says standalone by then.)
+					local st = Store(rec)
+					if st.from == "dui" then st.base = Copy(st.values) end
+					st.from = "standalone"
 					Safe(I.GameOptions, rec)
 				end
 			end
@@ -5266,7 +5342,15 @@ lib.impl = (function()
 		elseif event == "PLAYER_LOGOUT" then
 			for _, rec in pairs(S.addons) do
 				local defaults = rec.loaded and rec.standalone and Defaults(rec)
-				if defaults then Strip(Store(rec).values, defaults) end
+				if defaults then
+					local st = Store(rec)
+					if type(st.base) == "table" then
+						Fill(st.base, defaults)
+						StripBoth(st.values, st.base, defaults)
+					else
+						Strip(st.values, defaults)
+					end
+				end
 			end
 		elseif event == "PLAYER_REGEN_DISABLED" then
 			if S.unlocked then I.Unlock(false) end

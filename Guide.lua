@@ -73,6 +73,12 @@
 -- cast or channel (UNIT_SPELLCAST_START / CHANNEL_START / SUCCEEDED). While a mouse button is held (a
 -- window dragged) the layer's OnUpdate looks every 0.2 s, taken off as the button comes up. The
 -- events are heard only while the layer shows.
+-- MINOR 9: a fight no longer answers the welcome in Daylight UI's setup window. That addon's windows are
+-- up while they are shown, whatever their alpha (a fight's end brings the setup window back from 0),
+-- and the page left without a button is the note's X only once Daylight UI says the player has been
+-- through it (me.InstallerSeen, its API 1.24; an older one: once its window is gone, no fight on).
+-- Unanswered, the welcome comes again: as Daylight UI's What's New, come in the page's place, goes; and
+-- after a logout with the page or the note open at the next login (told by spec.reset's token).
 --
 -- What's New tour (MINOR 4). A news entry may carry a tour of what it adds:
 --   spec.news = { { version = "1.5.0", lines = { ... },
@@ -106,7 +112,7 @@
 -- luacheck: read globals CreateFrame UIParent C_Timer InCombatLockdown GetScreenWidth GetScreenHeight
 -- luacheck: read globals geterrorhandler GetTime IsMouseButtonDown
 
-local MINOR = 8
+local MINOR = 9
 
 local lib = _G.GloweyGuide
 if type(lib) ~= "table" then
@@ -638,12 +644,19 @@ lib.impl = (function()
 		if not on then lib.impl.Freed() end
 	end
 
+	-- (MINOR 9) A window of Daylight UI's is up: shown, whatever its alpha. After a fight its setup window
+	-- fades back in from 0 (InstallerUI.lua, PLAYER_REGEN_ENABLED; Motion.lua, Appear), and the fades that
+	-- close these windows all end in Hide (Motion.lua, Vanish and AlphaTo).
+	local function Up(name)
+		local f = _G[name]
+		return type(f) == "table" and f.IsShown and f:IsShown() and true or false
+	end
+
 	-- DaylightUI's own setup guide or tour, or another Daylight plugin's welcome or tour, is up: ours
 	-- waits.
 	local function DaylightBusy()
 		for _, name in ipairs({ "DaylightUIInstaller", "DaylightUITour", "DaylightUITourAsk" }) do
-			local f = _G[name]
-			if type(f) == "table" and f.IsShown and f:IsShown() and (f:GetAlpha() or 0) > 0.05 then return true end
+			if Up(name) then return true end
 		end
 		for name, on in pairs(Busy) do
 			if on and name ~= ADDON then return true end
@@ -1637,9 +1650,19 @@ lib.impl = (function()
 	-- welcome is). Seen there, the note never shows: one welcome. Its answers are the note's; what they
 	-- open (the tour, the options) waits for the setup guide to close, and leaving it unanswered counts
 	-- as the note's X once it closes.
+	-- (MINOR 9) Once the player closes it: with Finish, the X or Escape. Daylight UI notes that
+	-- (InstallerPlugins.lua, PI.Next and PI.OnClosed), and nothing when a fight takes the window away
+	-- (InstallerUI.lua, QuietHide) or its own What's New opens in the page's place after one.
 	-- ---------------------------------------------------------------------------------------------
 
 	local setupAdded = false
+	-- (The page: version; up, from its showing until what became of it is known; tells, whether Daylight
+	-- UI will say if the player has been through it; answered.)
+	local setupPage = {}
+	-- (This reset token's welcome came due at an earlier login and has no answer. It is still due: by now
+	-- the plugin has saved things of its own, which alone would read as a player from before the guide.)
+	local owed = false
+	local Greet
 
 	-- fn() once Daylight UI's setup guide (and anything else of a guide) is gone and no fight is on.
 	local function AfterSetup(fn)
@@ -1663,25 +1686,58 @@ lib.impl = (function()
 		return type(me) == "table" and me or nil
 	end
 
+	-- Whether Daylight UI has noted that the player has been through the page. Nil when it can't say.
+	local function Been()
+		local me = Me()
+		if not (me and type(me.InstallerSeen) == "function") then return nil end
+		local ok, version = pcall(me.InstallerSeen)
+		if not ok or type(version) ~= "number" then return nil end
+		return version >= setupPage.version
+	end
+
+	-- The page left without a button: the note's X. (Answered first: what Decline sets refreshes the page.)
+	local function Dismiss()
+		if setupPage.answered then return end
+		setupPage.answered = true
+		Decline()
+	end
+
+	-- What became of the page, once it has shown: true when that is known. Been through is the note's X,
+	-- whatever else is up by then. Gone without that is no answer, but for a Daylight UI that can't say.
+	local function PageOver()
+		if setupPage.answered or not setupPage.up then return true end
+		local been = setupPage.tells and Been()
+		if not been and (InCombatLockdown() or Up("DaylightUIInstaller")) then return false end
+		setupPage.up = false
+		if been or not setupPage.tells then Dismiss() end
+		return true
+	end
+
+	-- Asked as the window hides and as a fight ends. Then the login's turn goes on (Greet): the welcome
+	-- once more for a player who gave no answer, nothing for one who did.
+	local function AfterPage()
+		if not PageOver() then return false end
+		if not Greet() then lib.impl.Wait(Greet, 600) end
+		return true
+	end
+
+	-- The page shows. No time limit: it may stay open for long, and the wait is over as the window goes.
+	local function PageShown()
+		if setupPage.answered or setupPage.up then return end
+		setupPage.up = true
+		-- (Noted already, from before our own saved file began: that says nothing about this time.)
+		setupPage.tells = Been() == false
+		lib.impl.Wait(AfterPage, math.huge)
+	end
+
 	-- Adds the page, for a player who hasn't seen the welcome. False without Daylight UI's call.
 	local function AddToSetup()
 		if ns.standalone or setupAdded or not spec then return false end
 		local me = Me()
 		if not (me and type(me.AddInstaller) == "function") then return false end
-		local answered, seen = false, false
-		local function Seen()
-			if seen then return end
-			seen = true
-			G().welcomed = true
-			AfterSetup(function()
-				if answered then return end
-				answered = true
-				Decline()
-			end)
-		end
 		local buttons = { { text = spec.main and spec.main.label or L["Start Tour"], main = true, onClick = function()
-			if answered then return nil end
-			answered = true
+			if setupPage.answered then return nil end
+			setupPage.answered = true
 			Answered()
 			if spec.accept then pcall(spec.accept) end
 			AfterSetup(Proceed)
@@ -1689,22 +1745,25 @@ lib.impl = (function()
 		end } }
 		if spec.decline then
 			buttons[2] = { text = spec.decline.label, onClick = function()
-				if answered then return nil end
-				answered = true
-				Decline()
+				if setupPage.answered then return nil end
+				Dismiss()
 				return L["Done"]
 			end }
 		end
 		-- (A new reset token, a new version: the page shows once more, as the welcome does.)
-		local version = tonumber((tostring(spec.reset or ""):gsub("%D", ""))) or 1
+		setupPage.version = tonumber((tostring(spec.reset or ""):gsub("%D", ""))) or 1
 		local ok, added = pcall(me.AddInstaller, {
-			version = version, account = true, title = spec.name,
+			version = setupPage.version, account = true, title = spec.name,
 			pages = { { title = string.format(L["Welcome to %s"], spec.name), text = WelcomeBody(), buttons = buttons,
 				build = function(holder)
-					holder.Refresh = Seen
-					Seen()
+					-- (Refreshed on every setting changed too, also with the window gone: that is no showing.)
+					holder.Refresh = function() if Up("DaylightUIInstaller") then PageShown() end end
+					PageShown()
 					return 1
 				end } },
+			-- (Finish: the next plugin's guide can follow in the same window, which then doesn't hide. Nothing
+			-- given back: no reload asked for.)
+			onFinish = function() Dismiss() end,
 		})
 		setupAdded = ok and added == true
 		return setupAdded
@@ -1768,14 +1827,15 @@ lib.impl = (function()
 	end
 
 	-- True once done (shown, or nothing to show); false while something else is up.
-	local function Greet()
-		if InCombatLockdown() or DaylightBusy() then return false end
+	Greet = function()
+		-- (The page first: what the player did with it counts, whichever wait is asked before the other.)
+		if not PageOver() or InCombatLockdown() or DaylightBusy() then return false end
 		local g = G()
 		local latest = spec.news and spec.news[1] and spec.news[1].version
 		if not g.welcomed then
 			-- (Someone who had the plugin before the guide came: what changed, not the welcome. Asked
 			-- when the saved variables loaded, before anything of this session wrote to them.)
-			if spec.wasExisting then
+			if spec.wasExisting and not owed then
 				g.welcomed = true
 				if latest and g.newsSeen ~= latest then Guide.News(false) end
 				return true
@@ -1801,9 +1861,10 @@ lib.impl = (function()
 		wakes = true,   -- (MINOR 7: its busy flag freed tells the waits)
 		Loaded = function()
 			spec.wasExisting = spec.existing and spec.existing() or false
+			local g = G()
+			owed = spec.reset ~= nil and g.reset == spec.reset and not g.welcomed
 			-- (A new reset token: the welcome and every tour once more, for everyone. Before any
 			-- tour can be offered this session.)
-			local g = G()
 			if spec.reset and g.reset ~= spec.reset then
 				g.reset = spec.reset
 				g.welcomed = nil
@@ -1814,7 +1875,7 @@ lib.impl = (function()
 		Login = function()
 			-- (Before Daylight UI shows the plugins' setup guides, 1 s after login: InstallerPlugins.lua:
 			-- 236-238. At login, so the welcome lists what its modules turned on.)
-			if not G().welcomed and not spec.wasExisting then pcall(AddToSetup) end
+			if not G().welcomed and (owed or not spec.wasExisting) then pcall(AddToSetup) end
 			-- (Held, asked again as what held it goes, for ten minutes at most: still held then, it
 			-- waits for the next login. MINOR 7: no retry every 5 s.)
 			C_Timer.After(4, function()
