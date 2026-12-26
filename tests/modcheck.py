@@ -617,6 +617,125 @@ eq(S.Get("b"), true, "b")
     return s
 
 
+# Settings of a session without Daylight UI put into a Daylight UI profile at login (Host.lua, TakeIn).
+# On a start profile nobody saved (DB.Unsaved), any write makes it a saved one and ends Daylight UI's
+# setup guide: the plugin's own marks alone (its module's `marks`) aren't put in there.
+def _take_in(values, marks, unsaved, sets, what):
+    """values: the saved copy; marks: the module's; sets: the paths written, sorted."""
+    s = State()
+    s.run(r"""
+PROFILE, SETS, HEARD = { lookTaken = false, mapSwitches = {}, size = 1, color = "red" }, {}, {}
+local MOD = { enabled = true, marks = %s, defaults = { lookTaken = false, mapSwitches = {}, size = 1, color = "red" } }
+local function At(path)
+	local t = PROFILE
+	for part in path:gmatch("[^%%.]+") do
+		if type(t) ~= "table" then return nil end
+		t = t[part]
+	end
+	return t
+end
+DaylightUI = { API = { major = 1, On = function(event, fn) HEARD[event] = HEARD[event] or {} table.insert(HEARD[event], fn) end },
+	DB = { Unsaved = function() return %s end } }
+function DaylightUI:GetModule(name) return name == "TestAddon" and MOD or nil end
+function DaylightUI:Get(name, path) if name == "TestAddon" then return At(path) end end
+function DaylightUI:Set(name, path, value)
+	SETS[#SETS + 1] = path
+	local head, last = path:match("^(.*)%%.([^%%.]+)$")
+	local t = head and At(head) or PROFILE
+	t[last or path] = value
+	for _, fn in ipairs(HEARD.SettingChanged or {}) do fn(name, path, value) end
+	return true
+end
+TestAddonSettings = { from = "standalone", movers = {}, values = %s }
+""" % (marks, "true" if unsaved else "false", values))
+    s.load("Host.lua")
+    s.run(r"""
+eq(NS_TestAddon.standalone, false, "(with Daylight UI)")
+Fire("ADDON_LOADED", "TestAddon")
+ok(HEARD.Login and #HEARD.Login > 0, "(Host.lua hears its login)")
+for _, fn in ipairs(HEARD.Login or {}) do fn() end
+table.sort(SETS)
+eq(table.concat(SETS, " "), "%s", "%s")
+eq(TestAddonSettings.from, "dui", "the copy is Daylight UI's from now on")
+""" % (sets, what))
+    return s
+
+
+MARKS = "{ lookTaken = true, mapSwitches = true }"
+ONLY_MARKS = "{ lookTaken = true, mapSwitches = { roads = true } }"
+
+
+@case
+def Host_take_in_marks_alone_not_put():
+    return _take_in(ONLY_MARKS, MARKS, True, "", "marks alone on a start profile: nothing written")
+
+
+@case
+def Host_take_in_marks_with_a_changed_setting():
+    return _take_in("{ lookTaken = true, mapSwitches = { roads = true }, size = 3 }", MARKS, True,
+                    "lookTaken mapSwitches.roads size", "a setting changed too: all of it")
+
+
+@case
+def Host_take_in_module_without_marks():
+    return _take_in(ONLY_MARKS, "nil", True, "lookTaken mapSwitches.roads", "no marks named: all of it, as before")
+
+
+@case
+def Host_take_in_marks_on_a_saved_profile():
+    return _take_in(ONLY_MARKS, MARKS, False, "lookTaken mapSwitches.roads", "a saved profile: all of it, as before")
+
+
+# ---- marks kept for later (begin): remove down to "(end)" if that repair isn't made ----
+def _next_login(s):
+    """Another session with the same saved files: the profile and the copy stay, Host.lua and what listened are new."""
+    s.run("HEARD, GloweyHost = {}, nil\nfor event in pairs(EVENTS_T) do EVENTS_T[event] = nil end")
+    s.nss.pop("TestAddon")
+    s.load("Host.lua")
+    s.run(r"""
+Fire("ADDON_LOADED", "TestAddon")
+ok(HEARD.Login and #HEARD.Login > 0, "(Host.lua hears the next login)")
+for _, fn in ipairs(HEARD.Login or {}) do fn() end
+RunTimers(5)
+""")
+
+
+def _marks_later(change, roads):
+    """Marks alone on a start profile: nothing written at this login or the next; `change` then makes it a saved
+    profile, as Daylight UI's Set does (Core.lua: DB.Keep, then SettingChanged). By the login after it at the latest
+    the marks are there (at once is right too)."""
+    s = _take_in(ONLY_MARKS, MARKS, True, "", "at login: nothing written")
+    _next_login(s)
+    s.run(r"""
+eq(#SETS, 0, "another login, still a start profile: nothing written")
+DaylightUI.DB.Unsaved = function() return false end
+""" + change + "\nRunTimers(5)")
+    _next_login(s)
+    s.run(r"""
+eq(PROFILE.lookTaken, true, "the profile saved: the mark is there")
+eq(PROFILE.mapSwitches.roads, %s, "and the one in a group")
+for _, path in ipairs(SETS) do
+	local top = path:match("^[^%%.]+")
+	ok(top == "lookTaken" or top == "mapSwitches", "no other setting written: " .. path)
+end
+eq(PROFILE.size, 1, "size as it was")
+eq(PROFILE.color, "red", "color as it was")
+""" % roads)
+    return s
+
+
+@case
+def Host_marks_later_once_the_profile_is_saved():
+    return _marks_later('for _, fn in ipairs(HEARD.SettingChanged or {}) do fn("general", "scale", 1) end', "true")
+
+
+@case
+def Host_marks_later_keep_one_set_since():
+    # The change that saves the profile is a mark itself: that one stays as set, the other comes.
+    return _marks_later('DaylightUI:Set("TestAddon", "mapSwitches.roads", false)', "false")
+# ---- marks kept for later (end) ----
+
+
 @case
 def Host_secret_tests():
     # A secret IsShown / GetAlpha (this client's secret values): no comparison, no error; a secret
@@ -3574,7 +3693,222 @@ ok(Note() and Note():IsShown(), "then shows")
 DaylightGuides.Other = true
 Click(Note().main)
 eq(ns.Guide.Running(), false, "Start Tour refused while another guide is up")
+-- (MINOR 10: said, and kept: the tour starts as that guide closes.)
+RunTimers(5)
+eq(ns.Guide.Running(), false, "still held while it is up")
 DaylightGuides.Other = nil
+Fire("GLOBAL_MOUSE_UP", "LeftButton")
+RunTimers(0.1)
+ok(ns.Guide.Running(), "the other guide closed: the tour starts")
+""")
+    return s
+
+
+# What the guide prints, and a fight switched by FIGHT.
+SAID_SETUP = FIGHT_SETUP + r"""
+SAID = {}
+print = function(...)
+	local out = {}
+	for i = 1, select("#", ...) do out[i] = tostring((select(i, ...))) end
+	SAID[#SAID + 1] = table.concat(out, " ")
+end
+function Said(text) for _, line in ipairs(SAID) do if line:find(text, 1, true) then return true end end return false end
+"""
+
+
+def _start_tour_held(setup, hold, line, free, button="main"):
+    """The What's New note's button pressed while something holds the tour: said why, started once, as that goes."""
+    s = State()
+    s.run(SAID_SETUP)
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(NEWS_SETUP + setup + r"""
+local ns = NS_TestAddon
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(5)
+local note = Note()
+ok(note and note:IsShown(), "(the note is up)")
+if not note then return end
+""" + hold + r"""
+Click(note.%s)
+eq(ns.Guide.Running(), false, "pressed: held")
+ok(Said("%s"), "the chat says why (" .. table.concat(SAID, " | ") .. ")")
+RunTimers(5)
+eq(ns.Guide.Running(), false, "still held")
+""" % (button, line) + free + r"""
+RunTimers(0.1)
+ok(ns.Guide.Running(), "it starts by itself")
+if not ns.Guide.Running() then return end
+ns.Guide.Skip()
+Fire("PLAYER_REGEN_ENABLED")
+Fire("GLOBAL_MOUSE_UP", "LeftButton")
+RunTimers(5)
+eq(ns.Guide.Running(), false, "once only")
+""")
+    return s
+
+
+@case
+def Guide_start_tour_waits_for_another_guide():
+    return _start_tour_held("", "DaylightGuides.Other = true", "The tour starts when this guide closes.",
+                            'DaylightGuides.Other = nil\nFire("GLOBAL_MOUSE_UP", "LeftButton")')
+
+
+@case
+def Guide_start_tour_waits_out_a_fight():
+    return _start_tour_held("", "FIGHT = true", "The tour waits until the fight is over.",
+                            'FIGHT = false\nFire("PLAYER_REGEN_ENABLED")')
+
+
+@case
+def Guide_retake_tour_waits_out_a_fight():
+    # The note without a tour of its own: its Retake Tour said "waits" in a fight, and never ran.
+    return _start_tour_held("NEWS[1].tour = nil\n", "FIGHT = true", "The tour waits until the fight is over.",
+                            'FIGHT = false\nFire("PLAYER_REGEN_ENABLED")', "other")
+
+
+# The options' Help card: its Retake Tour pressed.
+RETAKE = r"""
+function Retake()
+	for _, it in ipairs(NS_TestAddon.Guide.HelpGroup().items) do
+		if it.label == "Retake Tour" then it.func() return end
+	end
+	ok(false, "(the Help card has Retake Tour)")
+end
+function NoteUp() local n = Note() return n ~= nil and n:IsShown() end
+"""
+
+
+def _login_in_a_fight(wait, rest):
+    """A login in a fight with What's New due, and Retake Tour pressed `wait` s after it, still in the fight."""
+    s = State()
+    s.run(SAID_SETUP)
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(NEWS_SETUP + RETAKE + r"""
+local ns = NS_TestAddon
+FIGHT = true
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(%d)
+Retake()
+RunTimers(6)
+eq(NoteUp(), false, "in the fight: no note")
+eq(ns.Guide.Running(), false, "in the fight: no tour")
+ok(Said("The tour waits until the fight is over."), "the chat says why")
+FIGHT = false
+Fire("PLAYER_REGEN_ENABLED")
+RunTimers(0.1)
+""" % wait + rest)
+    return s
+
+
+@case
+def Guide_retake_tour_after_the_login_note():
+    # What's New waits first, the tour second: both are asked at the fight's end, and the tour ran over the note.
+    return _login_in_a_fight(5, r"""
+eq(NoteUp(), true, "the fight's end: What's New")
+eq(ns.Guide.Running(), false, "no tour over it")
+RunTimers(30)
+eq(NoteUp(), true, "the note stays")
+eq(ns.Guide.Running(), false, "still no tour over it")
+if not NoteUp() or ns.Guide.Running() then return end
+Click(Note().other)
+RunTimers(1)
+eq(NoteUp(), false, "the note closed")
+eq(ns.Guide.Running(), true, "then the tour, by itself")
+if not ns.Guide.Running() then return end
+eq(Card().title:GetText(), "M", "the plugin's own")
+""")
+
+
+@case
+def Guide_retake_tour_and_login_note_never_together():
+    # Pressed before the login's note is due (4 s): the tour waits first. Whichever comes first, the other waits for it.
+    return _login_in_a_fight(1, r"""
+RunTimers(5)
+ok(NoteUp() or ns.Guide.Running(), "the fight's end: one of them")
+ok(not (NoteUp() and ns.Guide.Running()), "never both at once")
+if NoteUp() == ns.Guide.Running() then return end
+local note = NoteUp()
+if note then Click(Note().other) else ns.Guide.Skip() end
+RunTimers(5)
+eq(NoteUp(), not note, "that one closed: the note, if it was the tour")
+eq(ns.Guide.Running(), note, "or the tour, if it was the note")
+""")
+
+
+def _retake_held(hold, free):
+    """Retake Tour on the Help card behind something else: one chat line, no tour yet, then the tour, once."""
+    s = State()
+    s.run(SAID_SETUP + r"""
+INSTALLER = CreateFrame("Frame", "DaylightUIInstaller", UIParent)
+INSTALLER:Hide()
+""")
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(NEWS_SETUP + RETAKE + r"""
+local ns = NS_TestAddon
+TestAddonDB.guide.newsSeen = "2.0.0"
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(5)
+eq(NoteUp(), false, "(no note of its own)")
+SAID = {}
+""" + hold + r"""
+Retake()
+eq(ns.Guide.Running(), false, "pressed: held")
+RunTimers(5)
+eq(ns.Guide.Running(), false, "still held")
+eq(table.concat(SAID, " | "), "Test: The tour starts when this guide closes.", "one chat line")
+if ns.Guide.Running() then return end
+""" + free + r"""
+RunTimers(1)
+eq(ns.Guide.Running(), true, "that over: the tour, by itself")
+eq(#SAID, 1, "nothing more in the chat")
+if not ns.Guide.Running() then return end
+eq(Card().title:GetText(), "M", "the plugin's own")
+ns.Guide.Skip()
+Fire("PLAYER_REGEN_ENABLED")
+Fire("GLOBAL_MOUSE_UP", "LeftButton")
+RunTimers(5)
+eq(ns.Guide.Running(), false, "once only")
+""")
+    return s
+
+
+@case
+def Guide_retake_tour_waits_for_another_guide():
+    return _retake_held("DaylightGuides.Other = true",
+                        'DaylightGuides.Other = nil\nFire("GLOBAL_MOUSE_UP", "LeftButton")')
+
+
+@case
+def Guide_retake_tour_waits_for_daylight_setup():
+    return _retake_held("INSTALLER:Show()", "INSTALLER:Hide()")
+
+
+@case
+def Guide_greet_waits_on_daylight_question():
+    # Daylight UI's own question box (DaylightUIAsk) at login: no note over it; hidden, the note comes.
+    s = State()
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(r"""
+ASK = CreateFrame("Frame", "DaylightUIAsk", UIParent)
+ASK:Show()
+""" + NEWS_SETUP + r"""
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(30)
+ok(not (Note() and Note():IsShown()), "30 s with the question up: no note")
+eq(TestAddonDB.guide.newsSeen, "1.0.0", "newsSeen not set")
+ASK:Hide()
+local hide = ASK:GetScript("OnHide")
+if hide then hide(ASK) end
+RunTimers(0.1)
+ok(Note() and Note():IsShown(), "the question gone: the note")
 """)
     return s
 

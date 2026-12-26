@@ -79,6 +79,9 @@
 -- through it (me.InstallerSeen, its API 1.24; an older one: once its window is gone, no fight on).
 -- Unanswered, the welcome comes again: as Daylight UI's What's New, come in the page's place, goes; and
 -- after a logout with the page or the note open at the next login (told by spec.reset's token).
+-- MINOR 10: a tour the player asks for is never lost. Start Tour or Retake Tour while another guide is
+-- up starts it as that one closes, and any tour asked for in a fight starts after it; a chat line says
+-- which. One that waited doesn't start over our own note either. Daylight UI's question box (DaylightUIAsk) holds the guides up as its other windows do.
 --
 -- What's New tour (MINOR 4). A news entry may carry a tour of what it adds:
 --   spec.news = { { version = "1.5.0", lines = { ... },
@@ -112,7 +115,7 @@
 -- luacheck: read globals CreateFrame UIParent C_Timer InCombatLockdown GetScreenWidth GetScreenHeight
 -- luacheck: read globals geterrorhandler GetTime IsMouseButtonDown
 
-local MINOR = 9
+local MINOR = 10
 
 local lib = _G.GloweyGuide
 if type(lib) ~= "table" then
@@ -174,7 +177,7 @@ lib.impl = (function()
 	-- (A guide of its own that calls _G.GloweyGuide.impl.Freed() as its flag clears, such as Glowey's
 	-- Recipes' fork, sets GloweyGuide.state.heard[addon] = true: no click watch for it.)
 	SS.heard = SS.heard or {}
-	local DUI_WINDOWS = { "DaylightUIInstaller", "DaylightUITour", "DaylightUITourAsk" }
+	local DUI_WINDOWS = { "DaylightUIInstaller", "DaylightUITour", "DaylightUITourAsk", "DaylightUIAsk" }
 
 	local function Waiter()
 		local f = SS.waiter
@@ -655,7 +658,7 @@ lib.impl = (function()
 	-- DaylightUI's own setup guide or tour, or another Daylight plugin's welcome or tour, is up: ours
 	-- waits.
 	local function DaylightBusy()
-		for _, name in ipairs({ "DaylightUIInstaller", "DaylightUITour", "DaylightUITourAsk" }) do
+		for _, name in ipairs({ "DaylightUIInstaller", "DaylightUITour", "DaylightUITourAsk", "DaylightUIAsk" }) do
 			if Up(name) then return true end
 		end
 		for name, on in pairs(Busy) do
@@ -1235,13 +1238,19 @@ lib.impl = (function()
 
 	function Guide.Running() return S ~= nil end
 
+	local AfterSetup   -- (fn() once nothing of a guide is up any more: below, with Daylight UI's setup guide)
+
 	-- Runs a tour from its first step. quiet: a first-time tour (not run in a fight, behind
-	-- DaylightUI's own guide, or twice).
+	-- DaylightUI's own guide, or twice). One the player asked for in a fight comes after it, as the
+	-- line says (MINOR 10).
 	function Guide.Run(id, quiet)
 		local def = tours[id]
 		if not def or S or #def.steps == 0 then return false end
 		if InCombatLockdown() then
-			if not quiet then print((spec and spec.name or "") .. ": " .. L["The tour waits until the fight is over."]) end
+			if not quiet then
+				print((spec and spec.name or "") .. ": " .. L["The tour waits until the fight is over."])
+				AfterSetup(function() Guide.Run(id, false) end)
+			end
 			return false
 		end
 		if quiet and (G().tours[id] or DaylightBusy() or (note and note:IsShown())) then return false end
@@ -1490,8 +1499,16 @@ lib.impl = (function()
 		return table.concat(out, "\n")
 	end
 
+	-- (MINOR 10) A tour the player asked for. Never over another guide: it comes as that one closes, and the
+	-- player is told. In a fight Guide.Run says so itself.
+	local function AskedTour(id)
+		if InCombatLockdown() or not DaylightBusy() then return Guide.Run(id, false) end
+		print(spec.name .. ": " .. L["The tour starts when this guide closes."])
+		AfterSetup(function() Guide.Run(id, false) end)
+	end
+
 	local function StartTour()
-		if spec.tour then Guide.Run(spec.tour, false) end
+		if spec.tour then AskedTour(spec.tour) end
 	end
 
 	-- (MINOR 4) The What's New tour of these news entries: their tours' steps, newest first, under one
@@ -1664,11 +1681,11 @@ lib.impl = (function()
 	local owed = false
 	local Greet
 
-	-- fn() once Daylight UI's setup guide (and anything else of a guide) is gone and no fight is on.
-	local function AfterSetup(fn)
+	-- fn() once Daylight UI's setup guide, anything else of a guide and our own note are gone and no fight is on.
+	AfterSetup = function(fn)
 		-- (Asked again as what held it goes, for ten minutes at most. MINOR 7: no retry every 1 s.)
 		local function try()
-			if InCombatLockdown() or DaylightBusy() then return false end
+			if InCombatLockdown() or DaylightBusy() or (note and note:IsShown()) then return false end
 			pcall(fn)
 			return true
 		end
@@ -1818,7 +1835,7 @@ lib.impl = (function()
 		local tour = NewsTour(shown)
 		if tour then
 			return ShowNote(string.format(L["What's New in %s"], spec.name), table.concat(parts, "\n\n"),
-				{ L["Start Tour"], function() Guide.Run(tour, false) end },
+				{ L["Start Tour"], function() return AskedTour(tour) end },
 				{ L["Okay"], function() end })
 		end
 		ShowNote(string.format(L["What's New in %s"], spec.name), table.concat(parts, "\n\n"),
@@ -1829,7 +1846,9 @@ lib.impl = (function()
 	-- True once done (shown, or nothing to show); false while something else is up.
 	Greet = function()
 		-- (The page first: what the player did with it counts, whichever wait is asked before the other.)
-		if not PageOver() or InCombatLockdown() or DaylightBusy() then return false end
+		-- (Nor over our own running tour: its end asks again. One still waiting isn't looked at: it waits for
+		-- the note (AfterSetup), so whichever is up first goes first and neither waits for a wait.)
+		if not PageOver() or S or InCombatLockdown() or DaylightBusy() then return false end
 		local g = G()
 		local latest = spec.news and spec.news[1] and spec.news[1].version
 		if not g.welcomed then

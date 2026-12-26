@@ -3,6 +3,13 @@
 Each module carries its own MINOR (the version that counts in game); the tag is the release the
 plugins pin in their .pkgmeta.
 
+## 1.7.1
+
+- Guide.lua MINOR 10: fixed: Start Tour (the welcome's and What's New's) and Retake Tour (What's New's and the options') wait while a fight is on, or another guide, Daylight UI's setup guide or its question box is up: a chat line says what the tour waits for, and it starts afterward, for ten minutes at most. Before, a tour asked for in a fight never came, What's New's Start Tour did nothing behind another guide, and Retake Tour started over it.
+- Guide.lua MINOR 10: fixed: the welcome, What's New, `Guide.Note` and first-time tours wait while Daylight UI's question box (`DaylightUIAsk`) is up.
+- Guide.lua MINOR 10: fixed: the welcome and What's New at login no longer open over the plugin's own running tour; they come after it. A tour that waited doesn't start over the plugin's own note.
+- Host.lua MINOR 22: fixed: after a session without Daylight UI, a plugin's own marks (keys its module lists in `marks`) no longer make a saved Daylight UI profile by themselves, which kept Daylight UI's setup guide from opening. They wait in the plugin's copy (`marksWait`) and go in along with a setting that was really changed, or at the first login on a saved profile. A plugin without `marks` is as before.
+
 ## 1.7.0
 
 - Notices.lua MINOR 2: the Mastercraft notice now says only "Mastercraft will not be supported." (all 7 languages). Same popup and chat line, once per login, as before. tests: modcheck Notices_one_for_several, Notices_translated (each fails on MINOR 1).

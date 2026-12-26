@@ -61,6 +61,9 @@
 -- profile in use, a setting put back to its default included (before: the whole copy, into
 -- whichever profile, and no default); the whole copy still where Daylight UI has no saved profile
 -- left. While Daylight UI keeps a plugin off, its copy is left alone.
+-- MINOR 22, a plugin's own marks (its module's `marks`: { key = true }) alone no longer go into
+-- Daylight UI's start profile, which any write makes a saved one: its setup guide still comes. They
+-- wait in the copy (<Addon>Settings.marksWait) and go in at the first login on a saved profile.
 -- With Daylight UI they use its public API first,
 -- and a few of its inside parts (Motion, Sound, Pad, Win.Feel / Win.Room) only after a type check,
 -- a version check (I.DuiAtLeast) and a pcall, with a fallback of the game's own.
@@ -81,7 +84,7 @@
 -- luacheck: read globals IsMouseButtonDown
 
 local ADDON, ns = ...
-local MINOR = 21
+local MINOR = 22
 
 local lib = _G.GloweyHost
 if type(lib) ~= "table" then
@@ -757,6 +760,12 @@ lib.impl = (function()
 		end
 	end
 
+	-- The plugin's own marks (its module's `marks`), { key = true }.
+	local function Marks(rec)
+		local mod = _G.DaylightUI:GetModule(rec.name)
+		return type(mod) == "table" and type(mod.marks) == "table" and mod.marks or EMPTY
+	end
+
 	-- The settings of a session without Daylight UI, into the profile in use. Since MINOR 21 only what
 	-- was changed there (values against base): this profile may be another one than the copy's, and a
 	-- setting put back to its default counts too. Every value that isn't a default, as before, without a
@@ -782,10 +791,51 @@ lib.impl = (function()
 			for _, c in ipairs(out) do Put(c[1], c[2]) end
 			return
 		end
-		-- (Only the plugin's own settings: a key its defaults no longer have stays out.)
+		-- (Only the plugin's own settings: a key its defaults no longer have stays out. On a start
+		-- profile the plugin's own marks alone aren't put in: any write makes it a saved one. They wait in
+		-- the copy, TakeMarks. MINOR 22.)
+		local marks = Marks(rec)
+		local out, changed, waits = {}, not rec.noProfile, nil
 		for path, value in pairs(Leaves(st.values)) do
-			if defaults[path:match("^[^%.]+")] ~= nil then Put(path, value) end
+			local top = path:match("^[^%.]+")
+			if defaults[top] ~= nil then
+				out[path] = value
+				local ok, cur = pcall(real.Get, real, rec.name, path)
+				if ok and not Same(cur, value) then
+					if marks[top] then waits = true else changed = true end
+				end
+			end
 		end
+		if not changed then
+			st.marksWait = waits
+			return
+		end
+		for path, value in pairs(out) do Put(path, value) end
+	end
+
+	-- The marks TakeIn left waiting (<Addon>Settings.marksWait), at each login after it. On a start profile
+	-- still: nothing is written, and they are given back as path -> value, for the copy to keep. On a saved
+	-- one: each goes in where the profile has only the default (one set since stays), and none waits any more.
+	local function TakeMarks(rec)
+		local real, defaults, st = _G.DaylightUI, Running(rec), Store(rec)
+		if not defaults or not st.marksWait then return nil end
+		-- (Listed first: each write goes through Mirror, back into values.)
+		local marks, out = Marks(rec), {}
+		for path, value in pairs(Leaves(st.values)) do
+			local top = path:match("^[^%.]+")
+			if marks[top] and defaults[top] ~= nil then out[path] = value end
+		end
+		-- (Asked now, not rec.noProfile: another plugin's turn can have made it a saved one.)
+		local ok, unsaved = pcall(function() return real.DB.Unsaved() end)
+		if not ok or unsaved ~= false then return out end
+		st.marksWait = nil
+		for path, value in pairs(out) do
+			local okGet, cur = pcall(real.Get, real, rec.name, path)
+			if okGet and Same(cur, GetPath(defaults, path)) and not Same(cur, value) then
+				pcall(real.Set, real, rec.name, path, Copy(value))
+			end
+		end
+		return nil
 	end
 
 	function I.WatchDaylight(rec)
@@ -799,8 +849,13 @@ lib.impl = (function()
 			-- (Not taken in by Daylight UI: the copy and its mark stay for when it is.)
 			if not rec.loaded or not Running(rec) then return end
 			Safe(TakeIn, rec)
+			local okMarks, waiting = Safe(TakeMarks, rec)
 			Safe(Mirror, rec)
 			local st = Store(rec)
+			-- (Marks that still wait: Mirror took the start profile's in their place.)
+			if okMarks and waiting then
+				for path, value in pairs(waiting) do SetPath(st.values, path, Copy(value)) end
+			end
 			st.from, st.base = "dui", nil
 		end, rec.name)
 		pcall(api.On, "SettingChanged", function(scope, path)
