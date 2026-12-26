@@ -113,7 +113,7 @@
 -- screen (by key in Daylight UI's page, else the visible text label in the options window: for the
 -- target), Guide.FindText(root, label) any visible text under a frame (its row), Guide.CloseOptions().
 -- luacheck: read globals CreateFrame UIParent C_Timer InCombatLockdown GetScreenWidth GetScreenHeight
--- luacheck: read globals geterrorhandler GetTime IsMouseButtonDown
+-- luacheck: read globals geterrorhandler GetTime IsMouseButtonDown DEFAULT_CHAT_FRAME
 
 local MINOR = 10
 
@@ -135,6 +135,13 @@ lib.impl = (function()
 	local function Call(fn)
 		local ok, err = pcall(fn)
 		if not ok and geterrorhandler then geterrorhandler()(err) end
+	end
+	-- One line in the chat window (none there: nothing).
+	local function SayInChat(line)
+		local chat = DEFAULT_CHAT_FRAME
+		if type(chat) == "table" and type(chat.AddMessage) == "function" then
+			pcall(chat.AddMessage, chat, line)
+		end
 	end
 	function I.Event(event, name)
 		if event == "ADDON_LOADED" then
@@ -1248,7 +1255,7 @@ lib.impl = (function()
 		if not def or S or #def.steps == 0 then return false end
 		if InCombatLockdown() then
 			if not quiet then
-				print((spec and spec.name or "") .. ": " .. L["The tour waits until the fight is over."])
+				SayInChat((spec and spec.name or "") .. ": " .. L["The tour waits until the fight is over."])
 				AfterSetup(function() Guide.Run(id, false) end)
 			end
 			return false
@@ -1503,7 +1510,7 @@ lib.impl = (function()
 	-- player is told. In a fight Guide.Run says so itself.
 	local function AskedTour(id)
 		if InCombatLockdown() or not DaylightBusy() then return Guide.Run(id, false) end
-		print(spec.name .. ": " .. L["The tour starts when this guide closes."])
+		SayInChat(spec.name .. ": " .. L["The tour starts when this guide closes."])
 		AfterSetup(function() Guide.Run(id, false) end)
 	end
 

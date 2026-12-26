@@ -3704,15 +3704,14 @@ ok(ns.Guide.Running(), "the other guide closed: the tour starts")
     return s
 
 
-# What the guide prints, and a fight switched by FIGHT.
+# What the guide says on the chat frame (this state's own, from wow.lua), and a fight switched by FIGHT.
+# A print is kept apart in PRINTED: it never counts as said.
 SAID_SETUP = FIGHT_SETUP + r"""
-SAID = {}
-print = function(...)
-	local out = {}
-	for i = 1, select("#", ...) do out[i] = tostring((select(i, ...))) end
-	SAID[#SAID + 1] = table.concat(out, " ")
+SAID, PRINTED = {}, {}
+DEFAULT_CHAT_FRAME.AddMessage = function(self, text)
+	SAID[#SAID + 1] = self == DEFAULT_CHAT_FRAME and tostring(text) or "(AddMessage without its frame)"
 end
-function Said(text) for _, line in ipairs(SAID) do if line:find(text, 1, true) then return true end end return false end
+print = function(...) PRINTED[#PRINTED + 1] = tostring((...)) end
 """
 
 
@@ -3733,7 +3732,7 @@ if not note then return end
 """ + hold + r"""
 Click(note.%s)
 eq(ns.Guide.Running(), false, "pressed: held")
-ok(Said("%s"), "the chat says why (" .. table.concat(SAID, " | ") .. ")")
+eq(table.concat(SAID, " | "), "Test: %s", "the chat says why, once")
 RunTimers(5)
 eq(ns.Guide.Running(), false, "still held")
 """ % (button, line) + free + r"""
@@ -3796,7 +3795,7 @@ Retake()
 RunTimers(6)
 eq(NoteUp(), false, "in the fight: no note")
 eq(ns.Guide.Running(), false, "in the fight: no tour")
-ok(Said("The tour waits until the fight is over."), "the chat says why")
+eq(table.concat(SAID, " | "), "Test: The tour waits until the fight is over.", "the chat says why, once")
 FIGHT = false
 Fire("PLAYER_REGEN_ENABLED")
 RunTimers(0.1)
@@ -3887,6 +3886,46 @@ def Guide_retake_tour_waits_for_another_guide():
 @case
 def Guide_retake_tour_waits_for_daylight_setup():
     return _retake_held("INSTALLER:Show()", "INSTALLER:Hide()")
+
+
+@case
+def Guide_retake_tour_without_a_chat_frame():
+    # No chat frame, one without AddMessage, one whose AddMessage raises: no error, no print, and the tour still comes.
+    s = State()
+    s.run(SAID_SETUP)
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(NEWS_SETUP + RETAKE + r"""
+local ns = NS_TestAddon
+TestAddonDB.guide.newsSeen = "2.0.0"
+LOGGED_IN = true
+Fire("PLAYER_LOGIN")
+RunTimers(5)
+local function Try(what, frame)
+	DEFAULT_CHAT_FRAME = frame
+	for _, held in ipairs({ "a fight", "another guide" }) do
+		local tag = what .. ", " .. held .. ": "
+		if held == "a fight" then FIGHT = true else DaylightGuides.Other = true end
+		local fine, err = pcall(Retake)
+		ok(fine, tag .. "raised " .. tostring(err))
+		RunTimers(5)
+		eq(ns.Guide.Running(), false, tag .. "held")
+		FIGHT = false
+		DaylightGuides.Other = nil
+		Fire("PLAYER_REGEN_ENABLED")
+		Fire("GLOBAL_MOUSE_UP", "LeftButton")
+		RunTimers(1)
+		eq(ns.Guide.Running(), true, tag .. "then the tour")
+		if ns.Guide.Running() then ns.Guide.Skip() end
+		RunTimers(5)
+	end
+end
+Try("no chat frame", nil)
+Try("no AddMessage", {})
+Try("a raising AddMessage", { AddMessage = function() error("boom") end })
+eq(#PRINTED, 0, "nothing printed instead")
+""")
+    return s
 
 
 @case
