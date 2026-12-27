@@ -13,11 +13,11 @@
 -- (realm names are empty on this client).
 --
 -- Sending: once, 10 seconds after PLAYER_LOGIN; again when the player joins a group; replies to an
--- older version heard (once per sender, 3-8 seconds later). Never in a fight: what comes due then
+-- older version heard (once per sender, 3-8 seconds later; one the limit below refused doesn't count). Never in a fight: what comes due then
 -- waits for PLAYER_REGEN_ENABLED. At most once per plugin and channel every 300 seconds.
 -- Events and one-shot timers only: no OnUpdate, no ticker, no timer that schedules itself.
 --
--- Shared (MINOR 6; the numbers go on from the older Update.lua's 5 so a MINOR never goes down): one global, _G.GloweyNews (not the older _G.GloweyUpdate, which old releases
+-- Shared (since MINOR 6; the numbers go on from the older Update.lua's 5 so a MINOR never goes down): one global, _G.GloweyNews (not the older _G.GloweyUpdate, which old releases
 -- keep for themselves). The copy with the highest MINOR provides the code (lib.impl); every copy
 -- registers its plugin. One frame and one CHAT_MSG_ADDON handler serve every plugin.
 -- luacheck: read globals C_AddOns C_ChatInfo C_Timer CreateFrame InCombatLockdown GetTime GetLocale
@@ -25,7 +25,7 @@
 -- luacheck: read globals DEFAULT_CHAT_FRAME issecretvalue
 
 local ADDON, ns = ...
-local MINOR = 6
+local MINOR = 7
 
 local lib = _G.GloweyNews
 if type(lib) ~= "table" then
@@ -218,13 +218,14 @@ lib.impl = (function()
 	end
 
 	-- One message from one plugin on one channel: held for after a fight, and at most once per
-	-- I.GAP seconds per plugin and channel.
+	-- I.GAP seconds per plugin and channel. Returns whether it went out, and the job when it's held.
 	function I.Send(addon, channel)
 		local p = S.plugins[addon]
 		if not p or not I.AlertOn(addon) or not I.CHANNELS[channel] then return false end
 		if I.Fighting() then
-			S.queue[addon .. "\n" .. channel] = { addon, channel }
-			return false
+			local key = addon .. "\n" .. channel
+			S.queue[key] = S.queue[key] or { addon, channel }
+			return false, S.queue[key]
 		end
 		local now = GetTime()
 		local last = p.sent[channel]
@@ -283,6 +284,20 @@ lib.impl = (function()
 		return I.REPLY_MIN + sum % I.REPLY_SPAN
 	end
 
+	-- The reply to one player (MINOR 7): `replied` stays only once it went out. Refused (the gap), that
+	-- player's next announcement may be answered; held by a fight, it's settled as the fight ends.
+	function I.Reply(addon, channel, who)
+		local p = S.plugins[addon]
+		if not p then return end
+		local sent, job = I.Send(addon, channel)
+		if job then
+			job.who = job.who or {}
+			job.who[who] = true
+		else
+			p.replied[who] = sent or nil
+		end
+	end
+
 	function I.Heard(prefix, text, channel, sender)
 		if I.Secret(prefix) or I.Secret(text) or I.Secret(channel) or I.Secret(sender) then return end
 		local addon = type(prefix) == "string" and S.byPrefix[prefix]
@@ -302,8 +317,8 @@ lib.impl = (function()
 		local cmp = I.Compare(parts, p.parts)
 		if cmp < 0 then
 			if p.replied[who] or not I.CHANNELS[channel] then return end
-			p.replied[who] = true
-			C_Timer.After(I.Spread(who), function() lib.impl.Send(addon, channel) end)
+			p.replied[who] = "due"   -- (one timer per player: I.Reply settles it)
+			C_Timer.After(I.Spread(who), function() lib.impl.Reply(addon, channel, who) end)
 		elseif cmp > 0 then
 			local had = p.heard[who]
 			if not had or I.Compare(parts, had.parts) > 0 then
@@ -331,7 +346,15 @@ lib.impl = (function()
 		elseif event == "PLAYER_REGEN_ENABLED" then
 			local due = S.queue
 			S.queue = {}
-			for _, job in pairs(due) do I.Send(job[1], job[2]) end
+			for _, job in pairs(due) do
+				if job.who then
+					for who in pairs(job.who) do S.plugins[job[1]].replied[who] = nil end
+				end
+				local sent = I.Send(job[1], job[2])
+				if sent and job.who then
+					for who in pairs(job.who) do S.plugins[job[1]].replied[who] = true end
+				end
+			end
 		end
 	end
 

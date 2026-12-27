@@ -3,6 +3,11 @@
 Each module carries its own MINOR (the version that counts in game); the tag is the release the
 plugins pin in their .pkgmeta.
 
+## 1.7.2
+
+- Update.lua MINOR 7: fixed: a reply to a player on an older version counts as given only once it went out. Before, one refused by the limit (one message per plugin and channel every 300 seconds) counted too, and that player got no reply for the rest of the session. Now their next announcement may be answered; nothing is sent again by itself. A reply held by a fight is settled as the fight ends. tests: test_update.lua, case "refused".
+- Host.lua MINOR 23: fixed: without Daylight UI, Open Settings on a plugin's page in the game's options no longer gives "action blocked" in a fight. The game's Settings window stays open behind ours there; out of a fight it closes as before.
+
 ## 1.7.1
 
 - Guide.lua MINOR 10: fixed: Start Tour (the welcome's and What's New's) and Retake Tour (What's New's and the options') wait while a fight is on, or another guide, Daylight UI's setup guide or its question box is up: a chat line says what the tour waits for, and it starts afterward, for ten minutes at most. Before, a tour asked for in a fight never came, What's New's Start Tour did nothing behind another guide, and Retake Tour started over it.

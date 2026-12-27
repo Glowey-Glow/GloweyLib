@@ -179,7 +179,7 @@ Case("dev version", function()
 	local W2 = World()
 	W2.Plugin("GloweyLib", "1.6.0", "GloweyLib")
 	local lns = W2.Load("GloweyLib")
-	check("dev .toc: code installed", type(W2.Lib().impl) == "table" and W2.Lib().minor == 6)
+	check("dev .toc: code installed", type(W2.Lib().impl) == "table" and W2.Lib().minor == 7)
 	check("dev .toc: registers nothing", next(W2.Lib().state.plugins) == nil and #W2.frames == 0 and lns.UpdateGroup == nil)
 end)
 
@@ -350,6 +350,56 @@ Case("older", function()
 	check("older: spread by name", I.Spread("Bob") == I.Spread("Bob") and I.Spread("Bob") >= 3 and I.Spread("Bob") <= 8)
 end)
 
+-- 8b. A reply the 300 seconds refused doesn't count as given: that player's next announcement is
+-- answered, once. No timer of its own meanwhile.
+Case("refused", function()
+	local W = World()
+	W.guild = true
+	W.Plugin("Alpha", "1.2.3", "Alpha")
+	W.Load("Alpha")
+	W.Login()
+	check("refused: the login announcement", #W.Sends("GUILD") == 1)
+	W.Hear("Alpha", "gn1;1.0", "GUILD", "Bob")
+	W.Hear("Alpha", "gn1;1.0", "GUILD", "Bob")
+	check("refused: one timer for one player", #W.timers == 1, #W.timers)
+	W.Run(10)
+	check("refused: inside 300 s nothing goes out", #W.Sends("GUILD") == 1 and #W.timers == 0)
+	W.Run(300)
+	check("refused: no retry by itself", #W.Sends("GUILD") == 1 and #W.timers == 0)
+	W.Hear("Alpha", "gn1;1.0", "GUILD", "Bob")
+	W.Run(10)
+	check("refused: Bob hears of the newer version at his next announcement", #W.Sends("GUILD") == 2, #W.Sends("GUILD"))
+	W.Run(400)
+	W.Hear("Alpha", "gn1;1.0", "GUILD", "Bob")
+	W.Run(10)
+	check("refused: answered once, not again", #W.Sends("GUILD") == 2 and #W.timers == 0, #W.Sends("GUILD"))
+
+	-- Held by a fight and sent as it ends: answered. Refused as it ends: not.
+	local function Held(gap)
+		local F = World()
+		F.guild = true
+		F.Plugin("Alpha", "1.2.3", "Alpha")
+		F.Load("Alpha")
+		F.Login()
+		F.Run(gap)
+		F.combat = true
+		F.Hear("Alpha", "gn1;1.0", "GUILD", "Bob")
+		F.Run(10)
+		check("held " .. gap .. ": nothing in the fight", #F.Sends("GUILD") == 1)
+		F.combat = false
+		F.Fire("PLAYER_REGEN_ENABLED")
+		local after = #F.Sends("GUILD")
+		F.Run(400)
+		F.Hear("Alpha", "gn1;1.0", "GUILD", "Bob")
+		F.Run(10)
+		return after, #F.Sends("GUILD")
+	end
+	local after, later = Held(400)
+	check("held: sent as the fight ends, then Bob isn't answered again", after == 2 and later == 2, after .. "/" .. later)
+	after, later = Held(0)
+	check("held: refused as the fight ends, Bob's next announcement is answered", after == 1 and later == 2, after .. "/" .. later)
+end)
+
 -- 9. A newer version heard: one chat line.
 Case("newer", function()
 	local W = World()
@@ -434,7 +484,7 @@ end)
 
 -- 12. Two copies with different MINORs: the highest provides the code, both plugins take part.
 Case("minors", function()
-	local SRC2 = SRC:gsub("local MINOR = 6(\r?\n)", "local MINOR = 7%1", 1):gsub("I.TAG = \"gn1;\"", "I.TAG = \"gn1;\" I.MARK = 2", 1)
+	local SRC2 = SRC:gsub("local MINOR = 7(\r?\n)", "local MINOR = 8%1", 1):gsub("I.TAG = \"gn1;\"", "I.TAG = \"gn1;\" I.MARK = 2", 1)
 	check("minors: test copy made", SRC2 ~= SRC)
 	for _, order in ipairs({ { 1, 2 }, { 2, 1 } }) do
 		local W = World()
@@ -445,7 +495,7 @@ Case("minors", function()
 		W.Load("Beta", nil, order[2] == 2 and SRC2 or SRC)
 		local lib = W.Lib()
 		local tag = "minors " .. order[1] .. " then " .. order[2]
-		check(tag .. ": highest wins", lib.minor == 7 and lib.impl.MARK == 2, tostring(lib.minor) .. "/" .. tostring(lib.impl.MARK))
+		check(tag .. ": highest wins", lib.minor == 8 and lib.impl.MARK == 2, tostring(lib.minor) .. "/" .. tostring(lib.impl.MARK))
 		check(tag .. ": both registered", lib.state.plugins.Alpha ~= nil and lib.state.plugins.Beta ~= nil)
 		check(tag .. ": one frame", #W.frames == 1, #W.frames)
 		W.Login()

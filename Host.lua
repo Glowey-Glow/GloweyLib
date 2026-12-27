@@ -64,6 +64,8 @@
 -- MINOR 22, a plugin's own marks (its module's `marks`: { key = true }) alone no longer go into
 -- Daylight UI's start profile, which any write makes a saved one: its setup guide still comes. They
 -- wait in the copy (<Addon>Settings.marksWait) and go in at the first login on a saved profile.
+-- MINOR 23, Open Settings on a plugin's page in the game's options no longer hides the game's window
+-- in a fight (refused from addon code); ours opens as before.
 -- With Daylight UI they use its public API first,
 -- and a few of its inside parts (Motion, Sound, Pad, Win.Feel / Win.Room) only after a type check,
 -- a version check (I.DuiAtLeast) and a pcall, with a fallback of the game's own.
@@ -84,7 +86,7 @@
 -- luacheck: read globals IsMouseButtonDown
 
 local ADDON, ns = ...
-local MINOR = 22
+local MINOR = 23
 
 local lib = _G.GloweyHost
 if type(lib) ~= "table" then
@@ -3944,7 +3946,10 @@ lib.impl = (function()
 		open:SetWidth(180)
 		open:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -14)
 		open:SetScript("OnClick", function()
-			if _G.SettingsPanel and _G.SettingsPanel:IsShown() and HideUIPanel then HideUIPanel(_G.SettingsPanel) end
+			-- (In a fight the game refuses it from addon code, "action blocked": Settings stays up behind.)
+			if _G.SettingsPanel and _G.SettingsPanel:IsShown() and HideUIPanel and not lib.impl.Fighting() then
+				HideUIPanel(_G.SettingsPanel)
+			end
 			lib.impl.OpenOptions(rec.name)
 		end)
 		local Settings = _G.Settings
