@@ -3,6 +3,10 @@
 Each module carries its own MINOR (the version that counts in game); the tag is the release the
 plugins pin in their .pkgmeta.
 
+## 1.7.3
+- Guide.lua MINOR 11: fixed: after any tour, the options it closed open again on the page they were on. Before, only a What's New tour did that; an ordinary tour with options steps left them on its last one.
+- Guide.lua MINOR 11: fixed: without Daylight UI, Glowey's settings window opens again on that page too. Before, it opened on the plugin's first page.
+
 ## 1.7.2
 
 - Update.lua MINOR 7: fixed: a reply to a player on an older version counts as given only once it went out. Before, one refused by the limit (one message per plugin and channel every 300 seconds) counted too, and that player got no reply for the rest of the session. Now their next announcement may be answered; nothing is sent again by itself. A reply held by a fight is settled as the fight ends. tests: test_update.lua, case "refused".

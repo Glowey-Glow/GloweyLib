@@ -3105,6 +3105,39 @@ end
 
 
 @case
+def Guide_options_back_on_their_page():
+    # MINOR 11: the options a tour closed open again on the page the player had, whatever page its
+    # steps opened: in Glowey's settings window (without Daylight UI), an ordinary tour.
+    s = State()
+    s.load("Host.lua")
+    s.load("Guide.lua")
+    s.run(r"""
+local ns = NS_TestAddon
+ns.DUI:RegisterPlugin("TestAddon", { title = "Test", short = "Test" })
+local function Page(id) return { id = id, label = id, groups = { { label = id, items = { { type = "text", label = id } } } } } end
+ns.DUI:RegisterModule("TestAddon", { plugin = "TestAddon", label = "Test", defaults = { a = 1 },
+	options = { pages = { Page("one"), Page("two"), Page("three") } } })
+""" + TOUR_SETUP + r"""
+local function page() return GloweyHost.state.page end
+eq(ns.standalone, true, "without Daylight UI")
+ns.Guide.AddTour("t", { steps = {
+	{ title = "Three", text = "A step in the options.", enter = function() ns.Host.OpenOptions("three") end },
+} })
+ns.Host.OpenOptions("two")
+RunTimers(1)
+eq(page(), "TestAddon.two", "the player's page")
+ok(ns.Guide.Run("t"), "the tour runs")
+RunTimers(1)
+eq(page(), "TestAddon.three", "its step's page")
+ns.Guide.Next()
+RunTimers(1)
+ok(GloweyOptions:IsShown(), "the options are open again")
+eq(page(), "TestAddon.two", "on the player's page")
+""")
+    return s
+
+
+@case
 def Guide_tour_mouse_gap():
     # W8: between two steps (Next pressed, the next card not drawn yet: up to 0.3 s + 4 looks 0.2 s
     # apart) the full-screen layer takes no click; the next card's own through= sets it again; a

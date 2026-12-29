@@ -83,6 +83,10 @@
 -- up starts it as that one closes, and any tour asked for in a fight starts after it; a chat line says
 -- which. One that waited doesn't start over our own note either. Daylight UI's question box (DaylightUIAsk) holds the guides up as its other windows do.
 --
+-- MINOR 11: the options a tour closed open again on the page they were on after every tour (a What's New
+-- tour only, before: an ordinary tour with options steps left them on its last one), and in Glowey's
+-- settings window too, which opened on the plugin's first page.
+--
 -- What's New tour (MINOR 4). A news entry may carry a tour of what it adds:
 --   spec.news = { { version = "1.5.0", lines = { ... },
 --     tour = { step, step, ... }                        (a list of steps, or:)
@@ -115,7 +119,7 @@
 -- luacheck: read globals CreateFrame UIParent C_Timer InCombatLockdown GetScreenWidth GetScreenHeight
 -- luacheck: read globals geterrorhandler GetTime IsMouseButtonDown DEFAULT_CHAT_FRAME
 
-local MINOR = 10
+local MINOR = 11
 
 local lib = _G.GloweyGuide
 if type(lib) ~= "table" then
@@ -1007,8 +1011,15 @@ lib.impl = (function()
 		local P = Panel()
 		if P then
 			pcall(P.Show, page)
-		elseif not OptionsOpen() and ns.Host then
-			ns.Host.ToggleOptions()
+		elseif ns.Host then
+			-- (Glowey's settings window: on the page, "<addon>.<page>", also when a step left it open on another; without
+			-- one it opens on the plugin's first page.)
+			local H = ns.standalone and _G.GloweyHost and _G.GloweyHost.impl
+			local addon, id = string.match(page or "", "^([^.]+)%.(.+)$")
+			if addon and type(H) == "table" and type(H.OpenOptions) == "function" then
+				if pcall(H.OpenOptions, addon, id) then return end
+			end
+			if not OptionsOpen() then ns.Host.ToggleOptions() end
 		end
 	end
 
@@ -1187,7 +1198,12 @@ lib.impl = (function()
 
 	-- Daylight UI's options page now (its OptionsPanel, outside its API: checked and wrapped).
 	local function OptionsPage()
-		if ns.standalone then return nil end
+		if ns.standalone then
+			-- (Glowey's settings window's: Host.lua's S.page.)
+			local st = _G.GloweyHost and _G.GloweyHost.state
+			local page = type(st) == "table" and st.page
+			return type(page) == "string" and page or nil
+		end
 		local P = _G.DaylightUI and _G.DaylightUI.OptionsPanel
 		if type(P) ~= "table" or type(P.Current) ~= "function" then return nil end
 		local ok, id = pcall(P.Current)
@@ -1208,8 +1224,8 @@ lib.impl = (function()
 		-- The options as they were before the tour, whatever the steps did with them: shown or hidden
 		-- outright, never toggled (a step's close() may have just started their fade out).
 		if def.reopenOptions then
-			-- (Open again, on the page they were on: a What's New tour's steps may have gone to others.)
-			local page = def.restoreOptions and def.optionsPage or nil
+			-- (Open again, on the page they were on: a tour's steps may have gone to others.)
+			local page = def.optionsPage
 			C_Timer.After(0.2, function() ShowOptions(page) end)
 		elseif def.restoreOptions then
 			-- (Opened by a step and left open: closed. Asked again a moment later, for a step that
